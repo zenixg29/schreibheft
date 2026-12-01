@@ -1094,7 +1094,7 @@ function render(){
   if(ZOOMF){ ZOOMF=false; const pg0=page(); // beim Zoomen das letzte Bild skalieren, scharf erst danach
     if(!ZB && SNAP && SNAP.pg===pg0 && SNAP.W===W && SNAP.H===H && SNAP.dpr===DPR){ if(ZBK.width!==cv.width||ZBK.height!==cv.height){ ZBK.width=cv.width; ZBK.height=cv.height; } const zc=ZBK.getContext('2d'); zc.setTransform(1,0,0,1,0,0); zc.clearRect(0,0,ZBK.width,ZBK.height); zc.drawImage(cv,0,0); ZB={...SNAP}; }
     if(ZB && ZB.pg===pg0){ const k=v.s/ZB.s; if(k>0.55&&k<1.8){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=sheetRects(pg0)?DESK[isDark()?1:0]:PAPER[isDark()?1:0]; ctx.fillRect(0,0,cv.width,cv.height);
-        ctx.setTransform(k,0,0,k,DPR*(v.x-k*ZB.x),DPR*(v.y-k*ZB.y)); ctx.imageSmoothingEnabled=true; ctx.drawImage(ZBK,0,0); SNAP=null; return; } ZB=null; } }
+        ctx.setTransform(k,0,0,k,DPR*(v.x-k*ZB.x),DPR*(v.y-k*ZB.y)); ctx.imageSmoothingEnabled=true; ctx.drawImage(ZBK,0,0); SNAP=null; clearTimeout(ZT); ZT=setTimeout(endZoom,260); return; } ZB=null; } }
   if(pan){ v.x=Math.round(v.x*DPR)/DPR; v.y=Math.round(v.y*DPR)/DPR; }
   const sn=SNAP, CW=cv.width, CH=cv.height;
   if(pan&&sn&&sn.pg===page()&&sn.s===v.s&&sn.W===W&&sn.H===H&&sn.dpr===DPR&&sn.dark===isDark()){
@@ -1113,7 +1113,7 @@ function render(){
   applyView(ctx); renderPage(ctx,page(),v,W,H,objs()); SNAP={pg:page(),x:v.x,y:v.y,s:v.s,W,H,dpr:DPR,dark:isDark()}; schedHiRes();
 }
 let PANF=false, SNAP=null, ZOOMF=false, ZB=null; const ZBK=document.createElement('canvas');
-function endZoom(){ if(ZB){ ZB=null; SNAP=null; render(); drawLive(); } }
+let ZT=0; function endZoom(){ clearTimeout(ZT); ZOOMF=false; if(ZB){ ZB=null; SNAP=null; render(); drawLive(); } }
 /* nur geänderten Bereich neu zeichnen (z. B. Radieren) */
 let DIRTY=null, dq=0;
 function dirtyRedraw(b){ if(!b) return redraw(); DIRTY=DIRTY?[Math.min(DIRTY[0],b[0]),Math.min(DIRTY[1],b[1]),Math.max(DIRTY[2],b[2]),Math.max(DIRTY[3],b[3])]:b.slice(); if(dq) return;
@@ -1788,6 +1788,7 @@ function endPointer(e,cancel){
 }
 lv.addEventListener('pointerup',e=>endPointer(e,false));
 lv.addEventListener('pointercancel',e=>endPointer(e,true));
+['pointerup','pointercancel'].forEach(t=>addEventListener(t,e=>{ if(e.target!==lv&&e.pointerType==='touch'&&touches.has(e.pointerId)) endPointer(e,t==='pointercancel'); },true));
 lv.addEventListener('pointerleave',e=>{ lastHover=null; if(hover && !cur){hover=null;drawLive();} });
 lv.addEventListener('wheel',e=>{ e.preventDefault(); splitPick(e.clientX); const v=V();
   if(e.ctrlKey){ const ns=clamp(v.s*Math.exp(-e.deltaY*0.01),0.2,8), k=ns/v.s; v.x=e.clientX-(e.clientX-v.x)*k; v.y=e.clientY-(e.clientY-v.y)*k; v.s=ns; }
@@ -3465,7 +3466,7 @@ $('#sciTabs').onclick=e=>{ const b=e.target.closest('[data-st]'); if(!b) return;
 renderUnits(false);
 function applyBar(){ document.body.classList.toggle('bar-right',S.barPos==='right'); document.body.classList.toggle('bar-bottom',S.barPos==='bottom'); $$('#barChips [data-bp]').forEach(b=>b.classList.toggle('on',b.dataset.bp===(S.barPos||'left'))); }
 $('#barChips').onclick=e=>{ const b=e.target.closest('[data-bp]'); if(!b) return; S.barPos=b.dataset.bp; saveSettings(); applyBar(); clampView(); render(); drawLive(); };
-function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 44 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
+function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 45 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
 $$('[data-set]').forEach(b=>b.onclick=()=>{ S[b.dataset.set]=!S[b.dataset.set]; saveSettings(); renderSettings(); });
 $('#smRange').oninput=e=>{ S.smooth=+e.target.value; saveSettings(); renderSettings(); };
 $('#holdRange').oninput=e=>{ S.holdMs=+e.target.value; saveSettings(); renderSettings(); };
