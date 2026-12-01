@@ -2936,15 +2936,15 @@ async function inkifyPage(pg,pre,only){ let n=0; const imgs=pg.objects.filter(o=
   return n; }
 async function importPdf(f){
   const where=await new Promise(res=>{ modal(`<h3 style="margin:0 0 6px">PDF einfügen</h3><p style="margin:0;color:var(--muted)">${esc(f.name)}</p><p style="margin:10px 0 0">Du kannst direkt auf die PDF schreiben. Sie ist gesperrt, damit sie nicht verrutscht – zum Verschieben mit dem Auswahl-Werkzeug antippen und „Entsperren“.</p>
-    <label style="display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:15px;cursor:pointer"><input type="checkbox" id="pdInk" style="width:20px;height:20px;margin-top:1px;flex:none" ${S.pdfInk!==false?'checked':''}><span>Handschrift ablösen<br><span style="color:var(--muted);font-size:13px">Geschriebenes (z. B. aus Samsung Notes) wird zu echten Strichen, die du radieren, verschieben und umfärben kannst.</span></span></label>
+    <label style="display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:15px;cursor:pointer"><input type="checkbox" id="pdInk" style="width:20px;height:20px;margin-top:1px;flex:none" ${S.pdfInk2===true?'checked':''}><span>Handschrift ablösen<br><span style="color:var(--muted);font-size:13px">Geschriebenes (z. B. aus Samsung Notes) wird zu echten Strichen, die du radieren, verschieben und umfärben kannst.</span></span></label>
     <div class="btns" style="flex-wrap:wrap"><button class="btn" id="pdNo">Abbrechen</button><button class="btn" id="pdOn">Auf diese Seite (unten dran)</button><button class="btn" id="pdHere">Neue Seite in dieser Notiz</button><button class="btn pri" id="pdNew">Als neue Notiz</button></div>`);
-    const inkS=()=>{ S.pdfInk=$('#pdInk').checked; saveSettings(); }; $('#pdNo').onclick=()=>{closeModal();res(null)}; [$('#pdOn'),$('#pdHere'),$('#pdNew')].forEach(b=>b.addEventListener('click',inkS,true)); $('#pdOn').onclick=()=>{closeModal();res('on')}; $('#pdHere').onclick=()=>{closeModal();res('here')}; $('#pdNew').onclick=()=>{closeModal();res('new')}; });
+    const inkS=()=>{ S.pdfInk2=$('#pdInk').checked; saveSettings(); }; $('#pdNo').onclick=()=>{closeModal();res(null)}; [$('#pdOn'),$('#pdHere'),$('#pdNew')].forEach(b=>b.addEventListener('click',inkS,true)); $('#pdOn').onclick=()=>{closeModal();res('on')}; $('#pdHere').onclick=()=>{closeModal();res('here')}; $('#pdNew').onclick=()=>{closeModal();res('new')}; });
   if(!where) return;
   toast('PDF wird geladen …');
   const lib=await getPdfLib(); const buf=await f.arrayBuffer(); const doc=await lib.getDocument({data:buf.slice(0)}).promise;
   const pdfA={id:'a'+uid(), pdf:await fileToDataURL(f)}; await DB.putAsset(pdfA);
-  if(where==='on'){ const before=new Set(objs()); await pdfOnPage(doc,pdfA.id); if(S.pdfInk!==false){ const pg=page(), nw=pg.objects.filter(o=>!before.has(o)); const n=await inkifyPage(pg,'',nw); commit(); if(n) toast('Handschrift abgelöst – du kannst sie jetzt radieren'); } return; }
-  const pg=await pdfToPage(doc,pdfA.id,''); if(S.pdfInk!==false) await inkifyPage(pg,'');
+  if(where==='on'){ const before=new Set(objs()); await pdfOnPage(doc,pdfA.id); if(S.pdfInk2===true){ const pg=page(), nw=pg.objects.filter(o=>!before.has(o)); const n=await inkifyPage(pg,'',nw); commit(); if(n) toast('Handschrift abgelöst – du kannst sie jetzt radieren'); } return; }
+  const pg=await pdfToPage(doc,pdfA.id,''); if(S.pdfInk2===true) await inkifyPage(pg,'');
   if(where==='new'){ const n=createNote(f.name.replace(/\.pdf$/i,''),{folder:curFolder}); n.pages=[pg]; fitView(pg); DB.put(n); openNote(n); }
   else { fitView(pg); note.pages.splice(pageIdx+1,0,pg); gotoPage(pageIdx+1); scheduleSave(); }
   { const k=doc.numPages-(pg.cut||0); toast('PDF eingefügt ('+k+' Seite'+(k>1?'n':'')+')'+(pg.cut?' · '+pg.cut+' leere Seite'+(pg.cut>1?'n':'')+' am Ende weggelassen':'')); }
@@ -3047,7 +3047,7 @@ async function importOne(f,folderId,pre){ if(/\.sdocx$/i.test(f.name)) return im
   toast(pre+'„'+title+'“ wird geladen …'); const lib=await getPdfLib();
   const buf=await f.arrayBuffer(); const doc=await lib.getDocument({data:buf.slice(0)}).promise;
   const pdfA={id:'a'+uid(), pdf:await fileToDataURL(f)}; await DB.putAsset(pdfA);
-  const pg=await pdfToPage(doc,pdfA.id,pre); if(S.pdfInk!==false) await inkifyPage(pg,pre); fitView(pg); const n=createNote(title,{folder:folderId}); n.pages=[pg]; await DB.put(n); }
+  const pg=await pdfToPage(doc,pdfA.id,pre); if(S.pdfInk2===true) await inkifyPage(pg,pre); fitView(pg); const n=createNote(title,{folder:folderId}); n.pages=[pg]; await DB.put(n); }
 async function importMany(files){ 
   const base=(libView==='home'?curFolder:null)||null; let ok=0, skip=0, total=0, first=null;
   const zips=files.filter(f=>/\.zip$/i.test(f.name)||/zip/.test(f.type)), plain=files.filter(f=>!zips.includes(f)&&(/\.sdocx$/i.test(f.name)||isPdfName(f.name)||/pdf$/i.test(f.type)||/^image\//.test(f.type)||isImgName(f.name)));
@@ -3466,7 +3466,7 @@ $('#sciTabs').onclick=e=>{ const b=e.target.closest('[data-st]'); if(!b) return;
 renderUnits(false);
 function applyBar(){ document.body.classList.toggle('bar-right',S.barPos==='right'); document.body.classList.toggle('bar-bottom',S.barPos==='bottom'); $$('#barChips [data-bp]').forEach(b=>b.classList.toggle('on',b.dataset.bp===(S.barPos||'left'))); }
 $('#barChips').onclick=e=>{ const b=e.target.closest('[data-bp]'); if(!b) return; S.barPos=b.dataset.bp; saveSettings(); applyBar(); clampView(); render(); drawLive(); };
-function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 45 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
+function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 46 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
 $$('[data-set]').forEach(b=>b.onclick=()=>{ S[b.dataset.set]=!S[b.dataset.set]; saveSettings(); renderSettings(); });
 $('#smRange').oninput=e=>{ S.smooth=+e.target.value; saveSettings(); renderSettings(); };
 $('#holdRange').oninput=e=>{ S.holdMs=+e.target.value; saveSettings(); renderSettings(); };
