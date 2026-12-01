@@ -1006,7 +1006,7 @@ async function runHiRes(){ if(!note) return; if(hiBusy){ hiAgain=true; return; }
       const s0=o.pdf.s0||0, s1=o.pdf.s1==null?1:o.pdf.s1, sc=fullW/vp0.width, pageH=vp0.height*sc, fullH=(s1-s0)*pageH, cw=Math.ceil((u1-u0)*fullW), ch=Math.ceil((v1-v0)*fullH);
       if(cw<2||ch<2||cw*ch>4096*4096) continue;
       const cv=document.createElement('canvas'); cv.width=cw; cv.height=ch; const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,cw,ch);
-      await p.render({canvasContext:smoothCtx(g),viewport:p.getViewport({scale:sc,offsetX:-u0*fullW,offsetY:-(s0*pageH+v0*fullH)})}).promise;
+      await p.render({canvasContext:o.pdf.noInk?layerCtx(g,'noink'):smoothCtx(g),viewport:p.getViewport({scale:sc,offsetX:-u0*fullW,offsetY:-(s0*pageH+v0*fullH)})}).promise;
       HIRES.set(o,{cv,o:o.a,fw:fullW,u0,v0,u1:u0+cw/fullW,v1:v0+ch/fullH}); redraw();
     }
   }catch(err){ console.warn('PDF-Hochauflösung',err); }
@@ -2774,13 +2774,13 @@ async function getPdfLib(){ if(pdfLib) return pdfLib;
   pdfLib=window.pdfjsLib; return pdfLib; }
 /* Handschrift aus PDF-/Bildseiten ablösen: Tinte → echte Striche, Hintergrund bleibt als Bild */
 async function assetImg(id){ const e=IMGS.get(id); if(e&&e.ok) return e.img; const a=await DB.getAsset(id); if(!a||!a.data) throw new Error('Bild fehlt'); return await loadImg(a.data); }
-function inkify(img){
+function inkify(img,layer){
   const iw=img.naturalWidth||img.width, ih=img.naturalHeight||img.height, k=Math.min(1,2000/iw), W=Math.round(iw*k), H=Math.round(ih*k), N=W*H;
-  const cv=document.createElement('canvas'); cv.width=W; cv.height=H; const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,W,H); g.drawImage(img,0,0,W,H);
+  const cv=document.createElement('canvas'); cv.width=W; cv.height=H; const g=cv.getContext('2d'); if(!layer){ g.fillStyle='#fff'; g.fillRect(0,0,W,H); } g.drawImage(img,0,0,W,H);
   const id=g.getImageData(0,0,W,H), d=id.data;
   // Papierhelligkeit (Schatten/Ton) blockweise
   const bs=Math.max(8,Math.round(Math.max(W,H)/60)), gw=Math.ceil(W/bs), gh=Math.ceil(H/bs), G=gw*gh, B=[new Float32Array(G),new Float32Array(G),new Float32Array(G)];
-  for(let y=0;y<H;y++) for(let x=0;x<W;x++){ const q=((y/bs)|0)*gw+((x/bs)|0), o=(y*W+x)*4; for(let c=0;c<3;c++) if(d[o+c]>B[c][q]) B[c][q]=d[o+c]; }
+  if(layer) for(const b of B) b.fill(255); else for(let y=0;y<H;y++) for(let x=0;x<W;x++){ const q=((y/bs)|0)*gw+((x/bs)|0), o=(y*W+x)*4; for(let c=0;c<3;c++) if(d[o+c]>B[c][q]) B[c][q]=d[o+c]; }
   const Lb=new Float32Array(G), T=[new Float32Array(G),new Float32Array(G),new Float32Array(G)];
   for(let it=0;it<8;it++){ for(let q=0;q<G;q++) Lb[q]=0.3*B[0][q]+0.59*B[1][q]+0.11*B[2][q]; let ch=0;
     for(let y=0;y<gh;y++) for(let x=0;x<gw;x++){ const q=y*gw+x; let nm=0; for(let yy=Math.max(0,y-1);yy<=Math.min(gh-1,y+1);yy++) for(let xx=Math.max(0,x-1);xx<=Math.min(gw-1,x+1);xx++) if(Lb[yy*gw+xx]>nm) nm=Lb[yy*gw+xx];
@@ -2797,9 +2797,9 @@ function inkify(img){
   const M=new Uint8Array(N), L=new Float32Array(N); let inkN=0;
   for(let y=0;y<H;y++) for(let x=0;x<W;x++){ const i=y*W+x, o=i*4, r=d[o],gg=d[o+1],b=d[o+2];
     const bl=Math.max(60,0.3*BGA[0][i]+0.59*BGA[1][i]+0.11*BGA[2][i]), l=(0.3*r+0.59*gg+0.11*b)/bl, sat=(Math.max(r,gg,b)-Math.min(r,gg,b))/255; L[i]=l;
-    if(l<0.6||(sat>0.3&&l<0.86)){ M[i]=1; inkN++; } }
+    if(layer?d[o+3]>100:(l<0.6||(sat>0.3&&l<0.86))){ M[i]=1; inkN++; } }
   if(inkN<30) return {strokes:[],bg:null,frac:0};
-  const frac=inkN/N; if(frac>0.2) return {strokes:[],bg:null,frac};
+  const frac=inkN/N; if(frac>(layer?0.6:0.2)) return {strokes:[],bg:null,frac};
   // Zusammenhängende Teile
   const lab=new Int32Array(N), st=new Int32Array(N); const comps=[], small=[]; let nl=0;
   for(let s0=0;s0<N;s0++){ if(!M[s0]||lab[s0]) continue; nl++; let sp=0, n=0; st[sp++]=s0; lab[s0]=nl; const pix=[];
@@ -2846,6 +2846,7 @@ function inkify(img){
     const hex='#'+c2.map(v=>clamp(v,0,255).toString(16).padStart(2,'0')).join('');
     const segs=P.map(p=>rdp(p.map(i=>[i%W+0.5,((i/W)|0)+0.5]),0.6));
     strokes.push({c:hex,w:Math.max(1.3,med*2-0.4),segs}); });
+  if(layer) return {strokes,bg:null,frac,W,H};
   // Hintergrund ohne Tinte: Lücken waagrecht/senkrecht nachziehen (Kästchenlinien bleiben)
   const U=new Uint8Array(N); const RR=4; for(const pix of [...comps,small]) for(const i of pix){ const x=i%W, y=(i/W)|0; for(let dy=-RR;dy<=RR;dy++) for(let dx=-RR;dx<=RR;dx++){ const xx=x+dx, yy=y+dy; if(xx>=0&&yy>=0&&xx<W&&yy<H) U[yy*W+xx]=1; } }
   const out=new Uint8ClampedArray(d); const MAXG=70, HV=new Int16Array(N*3).fill(-1);
@@ -2863,7 +2864,29 @@ function inkify(img){
   for(let i=0;i<N;i++){ const o=i*4, bl=0.3*BGA[0][i]+0.59*BGA[1][i]+0.11*BGA[2][i], l=(0.3*out[o]+0.59*out[o+1]+0.11*out[o+2])/Math.max(60,bl); if(l>0.9){ out[o]=BGA[0][i]; out[o+1]=BGA[1][i]; out[o+2]=BGA[2][i]; } }
   id.data.set(out); g.putImageData(id,0,0);
   return {strokes,bg:cv,frac,W,H}; }
-async function inkifyObj(o){ const img=await assetImg(o.a); const r=inkify(img); if(!r.bg||!r.strokes.length) return 0;
+/* PDF-Ebenen: Samsung legt Handschrift oft als durchsichtiges Bild über das Arbeitsblatt */
+const TRANSP=new WeakMap();
+function isTranspImg(img){ if(!img||typeof img!=='object') return false; let v=TRANSP.get(img); if(v!==undefined) return v;
+  try{ const w=img.width||img.naturalWidth, h=img.height||img.naturalHeight; if(!w||!h){ TRANSP.set(img,false); return false; } const t=document.createElement('canvas'), k=Math.min(1,160/Math.max(w,h)); t.width=Math.max(1,Math.round(w*k)); t.height=Math.max(1,Math.round(h*k));
+    const g=t.getContext('2d'); g.drawImage(img,0,0,t.width,t.height); const d=g.getImageData(0,0,t.width,t.height).data; let n=0; for(let i=3;i<d.length;i+=4) if(d[i]<250) n++; v=n>d.length/4*0.05; }catch(e){ v=false; }
+  TRANSP.set(img,v); return v; }
+function layerCtx(g,mode,st){ smoothCtx(g); const di=g.drawImage; st=st||{};
+  g.drawImage=function(img,...a){ const tr=isTranspImg(img); if(tr) st.found=true; if(mode==='noink'&&tr) return; if(mode==='ink'&&!tr) return; return di.call(g,img,...a); };
+  if(mode==='ink'){ for(const f of ['fill','stroke','fillRect','strokeRect','fillText','strokeText','putImageData']) g[f]=function(){}; }
+  return g; }
+async function pdfLayers(o,W,H){ const doc=await pdfDoc(o.pdf.a), p=await doc.getPage(o.pdf.n), vp0=p.getViewport({scale:1});
+  const s0=o.pdf.s0||0, s1=o.pdf.s1==null?1:o.pdf.s1, sc=W/vp0.width, pageH=vp0.height*sc, vp=p.getViewport({scale:sc,offsetY:-s0*pageH}), st={};
+  const ink=document.createElement('canvas'); ink.width=W; ink.height=H; await p.render({canvasContext:layerCtx(ink.getContext('2d'),'ink',st),viewport:vp,background:'rgba(0,0,0,0)'}).promise;
+  if(!st.found) return null;
+  const bg=document.createElement('canvas'); bg.width=W; bg.height=H; const g=bg.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,W,H); await p.render({canvasContext:layerCtx(g,'noink'),viewport:vp}).promise;
+  return {ink,bg}; }
+async function inkifyObj(o){
+  if(o.pdf){ try{ const img0=await assetImg(o.a), W=img0.naturalWidth||img0.width, H=img0.naturalHeight||img0.height, L=await pdfLayers(o,W,H);
+      if(L){ const r=inkify(L.ink,true), sx=o.w/r.W, sy=o.h/r.H; const a=await storeImage(L.bg,W,H,false);
+        const made=r.strokes.map(s=>{ const p=[]; s.segs.forEach((sg,i)=>{ if(i) p.push(NaN,NaN,0); for(const [x,y] of sg) p.push(+(o.x+x*sx).toFixed(2),+(o.y+y*sy).toFixed(2),0.5); }); return {t:'s',c:s.c,w:+(s.w*sx).toFixed(2),u:1,vx:1,p}; });
+        o.a=a.id; o.pdf.noInk=1; o.ink=1; BB.delete(o); HIRES.delete(o); return made; } }catch(e){ console.warn('PDF-Ebenen',e); } }
+  return inkifyRaster(o); }
+async function inkifyRaster(o){ const img=await assetImg(o.a); const r=inkify(img); if(!r.bg||!r.strokes.length) return 0;
   const a=await storeImage(r.bg,r.W,r.H,false); const sx=o.w/r.W, sy=o.h/r.H;
   const made=r.strokes.map(s=>{ const p=[]; s.segs.forEach((sg,i)=>{ if(i) p.push(NaN,NaN,0); for(const [x,y] of sg) p.push(+(o.x+x*sx).toFixed(2),+(o.y+y*sy).toFixed(2),0.5); }); return {t:'s',c:s.c,w:+(s.w*sx).toFixed(2),u:1,vx:1,p}; });
   o.a=a.id; delete o.pdf; o.scan=1; o.ink=1; BB.delete(o); HIRES.delete(o); return made; }
@@ -3353,7 +3376,7 @@ $('#sciTabs').onclick=e=>{ const b=e.target.closest('[data-st]'); if(!b) return;
 renderUnits(false);
 function applyBar(){ document.body.classList.toggle('bar-right',S.barPos==='right'); document.body.classList.toggle('bar-bottom',S.barPos==='bottom'); $$('#barChips [data-bp]').forEach(b=>b.classList.toggle('on',b.dataset.bp===(S.barPos||'left'))); }
 $('#barChips').onclick=e=>{ const b=e.target.closest('[data-bp]'); if(!b) return; S.barPos=b.dataset.bp; saveSettings(); applyBar(); clampView(); render(); drawLive(); };
-function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 38 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
+function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 39 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
 $$('[data-set]').forEach(b=>b.onclick=()=>{ S[b.dataset.set]=!S[b.dataset.set]; saveSettings(); renderSettings(); });
 $('#smRange').oninput=e=>{ S.smooth=+e.target.value; saveSettings(); renderSettings(); };
 $('#holdRange').oninput=e=>{ S.holdMs=+e.target.value; saveSettings(); renderSettings(); };
