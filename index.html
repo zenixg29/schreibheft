@@ -2787,7 +2787,7 @@ function enhanceScan(od,ow,oh,mode){ const N=ow*oh;
 }
 let importNew=false;
 function sdocHint(){ modal(`<h3 style="margin:0 0 8px">Samsung-Notes-Datei</h3><p style="margin:0 0 8px">Das Samsung-Format (.sdocx) ist nicht öffentlich, darum kann die App es noch nicht lesen.</p><p style="margin:0;color:var(--muted)">So geht es: In Samsung Notes die Notiz öffnen → ⋮ → <b>Als Datei speichern</b> → <b>PDF</b>. Diese PDF dann hier einfügen – mit „Handschrift ablösen“ wird deine Schrift wieder radierbar.</p><div class="btns"><button class="btn pri" id="sdOk">OK</button></div>`); $('#sdOk').onclick=closeModal; }
-$('#insertFile').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f){ importNew=false; return; } if(/\.sdocx?$/i.test(f.name)){ importNew=false; return sdocHint(); }
+$('#insertFile').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f){ importNew=false; return; } if(/\.sdocx?$/i.test(f.name)){ importNew=false; try{ const n=await importSdocx(f,libView==='home'?curFolder:null,''); openNote(n); showLib(false); toast('Samsung-Notiz geladen – alles radierbar'); }catch(err){ console.error(err); sdocHint(); } return; }
   if(importNew){ importNew=false; const isPdf=f.type==='application/pdf'||/\.pdf$/i.test(f.name); const n=createNote(f.name.replace(/\.[^.]+$/,'')||'Import',{layout:isPdf?'sheets':'roll',bg:isPdf?'blank':'block',folder:libView==='home'?curFolder:null}); openNote(n); showLib(false); }
   try{ if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)) await importPdf(f); else await insertImage(f); }
   catch(err){ console.error(err); toast('Datei konnte nicht geladen werden'); } };
@@ -2974,6 +2974,56 @@ async function pdfToPage(doc,pdfId,pre){
   // leere Seiten am Ende weglassen (Samsung hängt oft viele an)
   let cut=0; while(row>1&&blank[row-1]){ row--; cut++; pg.sheets=pg.sheets.filter(q=>q[1]!==row); pg.objects=pg.objects.filter(o=>!(o.t==='i'&&o.y>=row*(A4H+GAP)-1)); }
   pg.cut=cut; return pg; }
+
+/* Samsung Notes (.sdocx) – echte Striche lesen */
+function sdocIds(u){ const ids=[], ok=c=>(c>=48&&c<=57)||(c>=97&&c<=102)||c===45;
+  for(let i=0;i+72<=u.length;i++){ let k=0; for(;k<36;k++){ if(!ok(u[i+2*k])||u[i+2*k+1]!==0) break; } if(k===36&&u[i+16]===45&&u[i+26]===45){ let t=''; for(let q=0;q<36;q++) t+=String.fromCharCode(u[i+2*q]); ids.push(t); i+=71; } }
+  return ids; }
+function sdocParsePage(u){ const dv=new DataView(u.buffer,u.byteOffset,u.byteLength), N=u.length; if(N<0x40) return null;
+  const W=dv.getUint32(0x16,true)||1848, H=dv.getUint32(0x1a,true)||2613; let pdf=0, pn=0;
+  for(const b of [0x80,0xa0]) if(N>b+18&&dv.getUint32(b+4,true)===W){ pdf=dv.getUint16(b+10,true); pn=dv.getUint32(b+14,true); break; }
+  const sm=v=>v&0x8000?-(v&0x7fff):v, out=[];
+  for(let j=0;j+48<N;j++){
+    if(u[j+4]!==1||u[j+5]!==0||u[j+10]!==2||u[j+12]!==4||u[j+13]!==4) continue;
+    const L1=dv.getUint32(j,true), L2=dv.getUint32(j+6,true); if(L1-L2!==28||L1<48||j+L1>N) continue;
+    const i=j+4, n=dv.getUint16(i+14,true); if(n<1||i+32+4*(n-1)+4+2*n>j+L1) continue;
+    let x=dv.getFloat64(i+16,true), y=dv.getFloat64(i+24,true); if(!(Math.abs(x)<1e5&&Math.abs(y)<1e6)) continue;
+    const o=i+32+4*(n-1); let pr=dv.getFloat32(o,true); const okP=pr>=0&&pr<=1.5; if(!okP) pr=0.5;
+    const pts=new Array(n*3);
+    for(let k=0;k<n;k++){ if(k){ x+=sm(dv.getUint16(i+32+4*(k-1),true))/32; y+=sm(dv.getUint16(i+34+4*(k-1),true))/32; if(okP) pr+=sm(dv.getUint16(o+4+2*(k-1),true))/4096; }
+      pts[3*k]=x; pts[3*k+1]=y; pts[3*k+2]=Math.max(0,Math.min(1,pr)); }
+    const e=j+L1, B=u[e-0x18], G=u[e-0x17], R=u[e-0x16], A=u[e-0x15]; let w=dv.getFloat32(e-0x14,true); if(!(w>0.05&&w<200)) w=3;
+    out.push({p:pts,c:'#'+[R,G,B].map(v=>v.toString(16).padStart(2,'0')).join(''),a:A,w});
+    j+=L1-1; }
+  return {W,H,pdf,pn,strokes:out}; }
+async function sdocxToPage(f,pre){
+  const ents=await unzip(await f.arrayBuffer()), E=n=>ents.find(x=>x.name===n||x.name.endsWith('/'+n));
+  const pid=E('pageIdInfo.dat'); if(!pid) throw new Error('keine sdocx');
+  let ids=sdocIds(await pid.get()); const pf=ents.filter(x=>/\.page$/i.test(x.name));
+  ids=ids.filter((t,i)=>ids.indexOf(t)===i&&pf.some(x=>x.name.endsWith(t+'.page'))); if(!ids.length) ids=pf.map(x=>x.name.split('/').pop().replace(/\.page$/i,''));
+  const media={}; ents.forEach(x=>{ const m=x.name.match(/(?:^|\/)media\/(\d+)@([^/]+)$/); if(m) media[+m[1]]=x; });
+  const pg=newPage('blank','sheets'); pg.sheets=[]; let row=0; const pdfs={};
+  for(let q=0;q<ids.length;q++){ toast(pre+'Seite '+(q+1)+' von '+ids.length+' …');
+    const pe=E(ids[q]+'.page'); if(!pe) continue; const P=sdocParsePage(await pe.get()); if(!P) continue;
+    const k=A4W/P.W, Hk=P.H*k, nS=Math.max(1,Math.ceil(Hk/A4H-0.03));
+    for(let t=0;t<nS;t++) pg.sheets.push([0,row+t]);
+    const me=P.pdf&&media[P.pdf];
+    if(me&&isPdfName(me.name)){ try{
+      if(!pdfs[P.pdf]){ const lib=await getPdfLib(), data=await me.get(); const doc=await lib.getDocument({data:data.slice(0)}).promise;
+        const pa={id:'a'+uid(), pdf:await fileToDataURL(new Blob([data],{type:'application/pdf'}))}; await DB.putAsset(pa); pdfs[P.pdf]={doc,id:pa.id}; }
+      const {doc,id}=pdfs[P.pdf]; if(P.pn<doc.numPages){ const p=await doc.getPage(P.pn+1), vp0=p.getViewport({scale:1}), sc=2000/vp0.width, vp=p.getViewport({scale:sc});
+        const c=document.createElement('canvas'); c.width=Math.round(vp.width); c.height=Math.round(vp.height); const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height);
+        await p.render({canvasContext:smoothCtx(g),viewport:vp}).promise; const a=await storeImage(c,c.width,c.height,false);
+        pg.objects.push({t:'i',lk:1,x:0,y:row*(A4H+GAP),w:A4W,h:Math.min(A4W*vp0.height/vp0.width,A4H*nS),a:a.id,pdf:{a:id,n:P.pn+1}}); }
+    }catch(err){ console.error(err); } }
+    for(const st of P.strokes){ const sub=Math.max(0,Math.min(nS-1,Math.floor(st.p[1]*k/A4H))), y0=(row+sub)*(A4H+GAP)-sub*A4H, p=[];
+      for(let m=0;m<st.p.length;m+=3) p.push(+(st.p[m]*k).toFixed(2),+(st.p[m+1]*k+y0).toFixed(2),+st.p[m+2].toFixed(3));
+      const o={t:'s',c:st.c,w:+(st.w*k*0.75).toFixed(2),p}; if(st.a<200){ o.hl=1; o.w=+(st.w*k).toFixed(2); } pg.objects.push(o); }
+    row+=nS; }
+  if(!row) throw new Error('leer'); return pg; }
+async function importSdocx(f,folderId,pre){ const title=f.name.replace(/^.*\//,'').replace(/\.[^.]+$/,'')||'Samsung Notes';
+  toast((pre||'')+'„'+title+'“ wird gelesen …'); const pg=await sdocxToPage(f,pre||''); fitView(pg);
+  const n=createNote(title,{folder:folderId,layout:'sheets',bg:'blank'}); n.pages=[pg]; await DB.put(n); return n; }
 /* Mini-ZIP-Leser (stored + deflate) */
 async function unzip(buf){ const u=new Uint8Array(buf), dv=new DataView(buf); let e=-1;
   for(let i=u.length-22;i>=Math.max(0,u.length-70000);i--) if(dv.getUint32(i,true)===0x06054b50){ e=i; break; }
@@ -2989,7 +3039,7 @@ async function unzip(buf){ const u=new Uint8Array(buf), dv=new DataView(buf); le
 const isPdfName=n=>/\.pdf$/i.test(n), isImgName=n=>/\.(jpe?g|png|webp|gif)$/i.test(n);
 function mkFolder(name,parent){ const ex=meta.folders.find(f=>f.name===name&&(f.parent||null)===(parent||null)); if(ex) return ex;
   const f={id:uid(),name,color:FCOLORS[meta.folders.length%FCOLORS.length],icon:'folder',parent:parent||null}; meta.folders.push(f); return f; }
-async function importOne(f,folderId,pre){ const title=f.name.replace(/^.*\//,'').replace(/\.[^.]+$/,'')||'Import';
+async function importOne(f,folderId,pre){ if(/\.sdocx$/i.test(f.name)) return importSdocx(f,folderId,pre); const title=f.name.replace(/^.*\//,'').replace(/\.[^.]+$/,'')||'Import';
   if(!isPdfName(f.name)&&!/pdf$/i.test(f.type)){ const src=await fileToDataURL(f), img=await loadImg(src), a=await storeImage(img,img.naturalWidth,img.naturalHeight,false);
     const pg=newPage('blank','sheets'); pg.sheets=[[0,0]]; const kk=Math.min(A4W/a.w,A4H/a.h); pg.objects.push({t:'i',lk:1,x:(A4W-a.w*kk)/2,y:(A4H-a.h*kk)/2,w:a.w*kk,h:a.h*kk,a:a.id}); fitView(pg);
     const n=createNote(title,{folder:folderId}); n.pages=[pg]; await DB.put(n); return; }
@@ -2997,16 +3047,16 @@ async function importOne(f,folderId,pre){ const title=f.name.replace(/^.*\//,'')
   const buf=await f.arrayBuffer(); const doc=await lib.getDocument({data:buf.slice(0)}).promise;
   const pdfA={id:'a'+uid(), pdf:await fileToDataURL(f)}; await DB.putAsset(pdfA);
   const pg=await pdfToPage(doc,pdfA.id,pre); if(S.pdfInk!==false) await inkifyPage(pg,pre); fitView(pg); const n=createNote(title,{folder:folderId}); n.pages=[pg]; await DB.put(n); }
-async function importMany(files){ if(files.some(f=>/\.sdocx?$/i.test(f.name))&&!files.some(f=>!/\.sdocx?$/i.test(f.name))) return sdocHint();
+async function importMany(files){ 
   const base=(libView==='home'?curFolder:null)||null; let ok=0, skip=0, total=0, first=null;
-  const zips=files.filter(f=>/\.zip$/i.test(f.name)||/zip/.test(f.type)), plain=files.filter(f=>!zips.includes(f)&&(isPdfName(f.name)||/pdf$/i.test(f.type)||/^image\//.test(f.type)||isImgName(f.name)));
+  const zips=files.filter(f=>/\.zip$/i.test(f.name)||/zip/.test(f.type)), plain=files.filter(f=>!zips.includes(f)&&(/\.sdocx$/i.test(f.name)||isPdfName(f.name)||/pdf$/i.test(f.type)||/^image\//.test(f.type)||isImgName(f.name)));
   skip=files.length-zips.length-plain.length;
-  if(!zips.length&&!plain.length) return toast('Bitte PDF-Dateien oder einen ZIP-Ordner auswählen (Samsung-Notes-Dateien vorher als PDF speichern)');
+  if(!zips.length&&!plain.length) return toast('Bitte PDF-, Samsung-Notes- (.sdocx) oder ZIP-Dateien auswählen');
   if(plain.length){ const name=await ask('Ordner für '+plain.length+' Datei'+(plain.length>1?'en':''),'Samsung Notes'); if(name===null) return;
     const fo=mkFolder(name.trim()||'Samsung Notes',base); first=fo; saveMeta(); total+=plain.length;
     for(let k=0;k<plain.length;k++){ try{ await importOne(plain[k],fo.id,(k+1)+'/'+plain.length+' · '); ok++; }catch(err){ console.error(err); } } }
   for(const z of zips){ toast('ZIP wird gelesen …'); let ents; try{ ents=await unzip(await z.arrayBuffer()); }catch(err){ console.error(err); toast('ZIP konnte nicht gelesen werden'); continue; }
-    ents=ents.filter(x=>!/(^|\/)(__MACOSX|\.)/.test(x.name)); const use=ents.filter(x=>isPdfName(x.name)||isImgName(x.name)); skip+=ents.length-use.length; total+=use.length;
+    ents=ents.filter(x=>!/(^|\/)(__MACOSX|\.)/.test(x.name)); const use=ents.filter(x=>isPdfName(x.name)||isImgName(x.name)||/\.sdocx$/i.test(x.name)); skip+=ents.length-use.length; total+=use.length;
     let paths=use.map(x=>x.name.split('/').slice(0,-1)); const zname=z.name.replace(/\.zip$/i,'');
     // gemeinsamen obersten Ordner als Wurzel nehmen
     let rootName=zname; if(paths.length&&paths.every(q=>q.length&&q[0]===paths[0][0])){ rootName=paths[0][0]; paths=paths.map(q=>q.slice(1)); }
@@ -3415,7 +3465,7 @@ $('#sciTabs').onclick=e=>{ const b=e.target.closest('[data-st]'); if(!b) return;
 renderUnits(false);
 function applyBar(){ document.body.classList.toggle('bar-right',S.barPos==='right'); document.body.classList.toggle('bar-bottom',S.barPos==='bottom'); $$('#barChips [data-bp]').forEach(b=>b.classList.toggle('on',b.dataset.bp===(S.barPos||'left'))); }
 $('#barChips').onclick=e=>{ const b=e.target.closest('[data-bp]'); if(!b) return; S.barPos=b.dataset.bp; saveSettings(); applyBar(); clampView(); render(); drawLive(); };
-function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 42 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
+function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 43 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
 $$('[data-set]').forEach(b=>b.onclick=()=>{ S[b.dataset.set]=!S[b.dataset.set]; saveSettings(); renderSettings(); });
 $('#smRange').oninput=e=>{ S.smooth=+e.target.value; saveSettings(); renderSettings(); };
 $('#holdRange').oninput=e=>{ S.holdMs=+e.target.value; saveSettings(); renderSettings(); };
