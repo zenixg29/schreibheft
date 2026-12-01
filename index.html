@@ -985,7 +985,7 @@ function smoothCtx(g){ try{ g.imageSmoothingEnabled=true; g.imageSmoothingQualit
           // nur den sichtbaren Teil in Bildschirmauflösung aufbereiten
           const CW=g.canvas.width, CH=g.canvas.height, X0=t.e+t.a*dx, X1=t.e+t.a*(dx+dw), Y0=t.f+t.d*dy, Y1=t.f+t.d*(dy+dh);
           const ix0=Math.max(0,Math.floor(Math.min(X0,X1))-2), ix1=Math.min(CW,Math.ceil(Math.max(X0,X1))+2), iy0=Math.max(0,Math.floor(Math.min(Y0,Y1))-2), iy1=Math.min(CH,Math.ceil(Math.max(Y0,Y1))+2);
-          if(ix1>ix0&&iy1>iy0&&(ix1-ix0)*(iy1-iy0)<1.2e7){
+          if(ix1>ix0&&iy1>iy0&&(ix1-ix0)*(iy1-iy0)<6e6){
             const la=[(ix0-t.e)/t.a,(ix1-t.e)/t.a].sort((p,q)=>p-q), lb=[(iy0-t.f)/t.d,(iy1-t.f)/t.d].sort((p,q)=>p-q);
             const lx0=Math.max(dx,la[0]), lx1=Math.min(dx+dw,la[1]), ly0=Math.max(dy,lb[0]), ly1=Math.min(dy+dh,lb[1]);
             if(lx1>lx0&&ly1>ly0){ const ssx=sx+(lx0-dx)/dw*sw, ssw=(lx1-lx0)/dw*sw, ssy=sy+(ly0-dy)/dh*sh, ssh=(ly1-ly0)/dh*sh;
@@ -994,22 +994,29 @@ function smoothCtx(g){ try{ g.imageSmoothingEnabled=true; g.imageSmoothingQualit
       }catch(e){} return di(img,...a); };
   }catch(e){} return g; }
 function schedHiRes(){ clearTimeout(hiT); hiT=setTimeout(runHiRes,160); }
-async function runHiRes(){ if(!note) return; if(hiBusy){ hiAgain=true; return; } hiBusy=true;
-  try{ const v=V(), vx0=-v.x/v.s, vy0=-v.y/v.s, vx1=vx0+W/v.s, vy1=vy0+H/v.s;
+let HITASK=null;
+function busyView(){ return touches.size>0||flingRaf||springRaf||frq||(cur&&(cur.kind==='pan'||cur.kind==='hdrag')); }
+function stopHiRes(){ clearTimeout(hiT); if(HITASK) try{ HITASK.cancel(); }catch(e){} }
+async function runHiRes(){ if(!note) return; if(busyView()){ schedHiRes(); return; } if(hiBusy){ hiAgain=true; return; } hiBusy=true;
+  try{ const v=V(), vh=H/v.s, vw=W/v.s, vx0=-v.x/v.s-vw*0.05, vy0=-v.y/v.s-vh*0.6, vx1=vx0+vw*1.1, vy1=-v.y/v.s+vh*1.6; // mit Rand, damit kleines Scrollen nichts neu rendert
+    const sx0=-v.x/v.s, sy0=-v.y/v.s, sx1=sx0+vw, sy1=sy0+vh;
     for(const o of objs()){ if(o.t!=='i'||!o.pdf) continue;
+      if(Math.min(o.x+o.w,sx1)<=Math.max(o.x,sx0)||Math.min(o.y+o.h,sy1)<=Math.max(o.y,sy0)) continue; // nicht sichtbar
       const x0=Math.max(o.x,vx0), y0=Math.max(o.y,vy0), x1=Math.min(o.x+o.w,vx1), y1=Math.min(o.y+o.h,vy1); if(x1<=x0||y1<=y0) continue;
       const fullW=o.w*v.s*DPR, e=IMGS.get(o.a), baseW=(e&&e.ok&&e.img.naturalWidth)||1700;
       if(fullW<baseW*1.15){ continue; }
       const u0=(x0-o.x)/o.w, v0=(y0-o.y)/o.h, u1=(x1-o.x)/o.w, v1=(y1-o.y)/o.h, h=HIRES.get(o);
-      if(h&&h.o===o.a&&h.fw>=fullW*0.97&&h.u0<=u0+1e-4&&h.v0<=v0+1e-4&&h.u1>=u1-1e-4&&h.v1>=v1-1e-4) continue;
+      { const q0=(Math.max(o.x,sx0)-o.x)/o.w, r0=(Math.max(o.y,sy0)-o.y)/o.h, q1=(Math.min(o.x+o.w,sx1)-o.x)/o.w, r1=(Math.min(o.y+o.h,sy1)-o.y)/o.h; // sichtbarer Teil schon scharf?
+        if(h&&h.o===o.a&&h.fw>=fullW*0.97&&h.fw<=fullW*1.6&&h.u0<=q0+1e-4&&h.v0<=r0+1e-4&&h.u1>=q1-1e-4&&h.v1>=r1-1e-4) continue; }
       const doc=await pdfDoc(o.pdf.a), p=await doc.getPage(o.pdf.n), vp0=p.getViewport({scale:1});
       const s0=o.pdf.s0||0, s1=o.pdf.s1==null?1:o.pdf.s1, sc=fullW/vp0.width, pageH=vp0.height*sc, fullH=(s1-s0)*pageH, cw=Math.ceil((u1-u0)*fullW), ch=Math.ceil((v1-v0)*fullH);
       if(cw<2||ch<2||cw*ch>4096*4096) continue;
       const cv=document.createElement('canvas'); cv.width=cw; cv.height=ch; const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,cw,ch);
-      await p.render({canvasContext:o.pdf.noInk?layerCtx(g,'noink'):smoothCtx(g),viewport:p.getViewport({scale:sc,offsetX:-u0*fullW,offsetY:-(s0*pageH+v0*fullH)})}).promise;
+      if(busyView()){ hiAgain=true; break; }
+      HITASK=p.render({canvasContext:o.pdf.noInk?layerCtx(g,'noink'):smoothCtx(g),viewport:p.getViewport({scale:sc,offsetX:-u0*fullW,offsetY:-(s0*pageH+v0*fullH)})}); await HITASK.promise; HITASK=null;
       HIRES.set(o,{cv,o:o.a,fw:fullW,u0,v0,u1:u0+cw/fullW,v1:v0+ch/fullH}); redraw();
     }
-  }catch(err){ console.warn('PDF-Hochauflösung',err); }
+  }catch(err){ HITASK=null; if(!(err&&err.name==='RenderingCancelledException')) console.warn('PDF-Hochauflösung',err); else hiAgain=true; }
   hiBusy=false; if(hiAgain){ hiAgain=false; schedHiRes(); } }
 function drawOrder(list){ if(!isDark()||!list.some(o=>o.hl)) return list; return [...list.filter(o=>o.t==='i'),...list.filter(o=>o.hl),...list.filter(o=>o.t!=='i'&&!o.hl)]; }
 function drawObj(c,o,a=1){ if(o.t==='s') return drawStroke(c,o,a);
@@ -1062,9 +1069,9 @@ function moveObj(o,dx,dy){
   BB.delete(o);
 }
 
-function renderPage(c,pg,v,w,h,list){
+function renderPage(c,pg,v,w,h,list,cw){
   let rects=sheetRects(pg);
-  if(rects){ const m=40/v.s, qx0=-v.x/v.s-m, qy0=-v.y/v.s-m, qx1=qx0+w/v.s+2*m, qy1=qy0+h/v.s+2*m;
+  if(rects){ const m=40/v.s; let qx0=-v.x/v.s-m, qy0=-v.y/v.s-m, qx1=qx0+w/v.s+2*m, qy1=qy0+h/v.s+2*m; if(cw){ qx0=cw[0]-m; qy0=cw[1]-m; qx1=cw[2]+m; qy1=cw[3]+m; }
     rects=rects.filter(r=>r[2]>=qx0&&r[0]<=qx1&&r[3]>=qy0&&r[1]<=qy1);
     c.fillStyle=DESK[isDark()?1:0]; c.fillRect(-1e7,-1e7,2e7,2e7);
     c.fillStyle=isDark()?'rgba(0,0,0,.5)':'rgba(30,40,60,.16)';
@@ -1072,20 +1079,36 @@ function renderPage(c,pg,v,w,h,list){
     for(const r of rects) drawPaper(c,pg,v,w,h,r);
     c.save(); c.beginPath(); for(const r of rects) c.rect(r[0],r[1],r[2]-r[0],Math.min(r[3],1e7)-r[1]); c.clip();
   } else drawPaper(c,pg,v,w,h,null);
-  const vx0=-v.x/v.s, vy0=-v.y/v.s, vx1=vx0+w/v.s, vy1=vy0+h/v.s;
+  let vx0=-v.x/v.s, vy0=-v.y/v.s, vx1=vx0+w/v.s, vy1=vy0+h/v.s; if(cw){ [vx0,vy0,vx1,vy1]=cw; }
   for(const o of drawOrder(list)){ const b=bbox(o); if(b[2]<vx0||b[0]>vx1||b[3]<vy0||b[1]>vy1) continue; drawObj(c,o); }
   if(rects) c.restore();
 }
 function render(){
   if(!note) return; if(INL) try{ inlineFit(); }catch(e){}
-  ctx.setTransform(DPR,0,0,DPR,0,0); ctx.clearRect(0,0,W,H);
-  if(S.split){ for(const i of [splitBase,splitBase+1]){ const pg=note.pages[i]; if(!pg) continue; const [L,R]=regionOf(i); clampView(pg,i);
+  if(S.split){ ctx.setTransform(DPR,0,0,DPR,0,0); ctx.clearRect(0,0,W,H); for(const i of [splitBase,splitBase+1]){ const pg=note.pages[i]; if(!pg) continue; const [L,R]=regionOf(i); clampView(pg,i);
       ctx.save(); ctx.setTransform(DPR,0,0,DPR,0,0); ctx.beginPath(); ctx.rect(L-4,0,R-L+8,H); ctx.clip(); const v=pg.view; ctx.setTransform(DPR*v.s,0,0,DPR*v.s,DPR*v.x,DPR*v.y);
       renderPage(ctx,pg,v,W,H,pg.objects); ctx.restore();
       if(i===pageIdx && note.pages[splitBase+1]){ ctx.setTransform(DPR,0,0,DPR,0,0); ctx.fillStyle=accC(); ctx.globalAlpha=.7; ctx.fillRect(L+(R-L)/2-24,H-8,48,4); ctx.globalAlpha=1; } }
-    schedHiRes(); return; }
-  applyView(ctx); renderPage(ctx,page(),V(),W,H,objs()); schedHiRes();
+    SNAP=null; schedHiRes(); return; }
+  const v=V(), pan=PANF; PANF=false;
+  if(pan){ v.x=Math.round(v.x*DPR)/DPR; v.y=Math.round(v.y*DPR)/DPR; }
+  const sn=SNAP, CW=cv.width, CH=cv.height;
+  if(pan&&sn&&sn.pg===page()&&sn.s===v.s&&sn.W===W&&sn.H===H&&sn.dpr===DPR&&sn.dark===isDark()){
+    const dx=Math.round((v.x-sn.x)*DPR), dy=Math.round((v.y-sn.y)*DPR);
+    if(Math.abs(dx)<CW*0.6&&Math.abs(dy)<CH*0.6){
+      // Bild verschieben, nur den neu sichtbaren Streifen zeichnen
+      if(BK.width!==CW||BK.height!==CH){ BK.width=CW; BK.height=CH; }
+      bctx.setTransform(1,0,0,1,0,0); bctx.clearRect(0,0,CW,CH); bctx.drawImage(cv,0,0);
+      ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,CW,CH); ctx.drawImage(BK,dx,dy);
+      const strips=[]; if(dy>0) strips.push([0,0,CW,dy]); if(dy<0) strips.push([0,CH+dy,CW,-dy]); if(dx>0) strips.push([0,0,dx,CH]); if(dx<0) strips.push([CW+dx,0,-dx,CH]);
+      for(const [sx,sy,sw,sh] of strips){ ctx.save(); ctx.setTransform(1,0,0,1,0,0); ctx.beginPath(); ctx.rect(sx,sy,sw,sh); ctx.clip(); ctx.clearRect(sx,sy,sw,sh); applyView(ctx);
+        const k=DPR*v.s, cwr=[(sx-DPR*v.x)/k-2,(sy-DPR*v.y)/k-2,(sx+sw-DPR*v.x)/k+2,(sy+sh-DPR*v.y)/k+2];
+        renderPage(ctx,page(),v,W,H,objs(),cwr); ctx.restore(); }
+      SNAP={...sn,x:v.x,y:v.y}; schedHiRes(); return; } }
+  ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,CW,CH);
+  applyView(ctx); renderPage(ctx,page(),v,W,H,objs()); SNAP={pg:page(),x:v.x,y:v.y,s:v.s,W,H,dpr:DPR,dark:isDark()}; schedHiRes();
 }
+let PANF=false, SNAP=null; const BK=document.createElement('canvas'), bctx=BK.getContext('2d');
 function contentRect(){ const r=sheetRects(); if(!r) return null; return [Math.min(...r.map(q=>q[0])),Math.min(...r.map(q=>q[1])),Math.max(...r.map(q=>q[2])),Math.max(...r.map(q=>q[3]))]; }
 let splitBase=0;
 function fullRegion(){ const bp=S.barPos||'left'; return [bp==='left'?72:20, W-(bp==='right'?72:24)]; }
@@ -1110,12 +1133,12 @@ let frq=0; function frame(){ if(frq) return; frq=requestAnimationFrame(()=>{ frq
 function maybeGrow(){ const pg=page(); if(lay(pg)!=='sheets'||GROW.lock||READ) return; if((pg._over||0)<OVGROW) return;
   GROW.lock=true; const sh=pg.sheets||(pg.sheets=[[0,0]]);
   if(pg.hz){ const mc=Math.max(...sh.map(q=>q[0])); sh.push([mc+1,0]); } else { const mr=Math.max(...sh.map(q=>q[1])); sh.push([0,mr+1]); }
-  pg._over=0; scheduleSave(); if(navigator.vibrate) try{ navigator.vibrate(10); }catch(e){} toast('Neue Seite angehängt'); }
+  pg._over=0; SNAP=null; scheduleSave(); if(navigator.vibrate) try{ navigator.vibrate(10); }catch(e){} toast('Neue Seite angehängt'); }
 let springRaf=0;
 function springBack(){ OVOK=false; cancelAnimationFrame(springRaf); const pg=page(); if(!pg||!pg._over) { return; }
   const v=pg.view, tgt={...v}; pg.view=tgt; clampView(pg); pg.view=v; pg._over=pg._over||1;
   const step=()=>{ v.x+=(tgt.x-v.x)*0.28; v.y+=(tgt.y-v.y)*0.28; if(Math.abs(tgt.x-v.x)<0.6&&Math.abs(tgt.y-v.y)<0.6){ v.x=tgt.x; v.y=tgt.y; pg._over=0; render(); drawLive(); scheduleSave(); return; }
-    OVOK=true; clampView(pg); OVOK=false; render(); drawLive(); springRaf=requestAnimationFrame(step); };
+    OVOK=true; clampView(pg); OVOK=false; PANF=true; render(); drawLive(); springRaf=requestAnimationFrame(step); };
   springRaf=requestAnimationFrame(step); }
 function drawGrowHint(){ const pg=page(); if(lay(pg)!=='sheets'||!pg._over||READ) return; const a=Math.min(1,pg._over/OVGROW);
   const txt=pg.hz?'Weiter nach rechts ziehen → neue Seite':'Weiter nach unten ziehen ↓ neue Seite'; lctx.font='600 14px '+FONT; const tw=lctx.measureText(txt).width+28;
@@ -1509,7 +1532,7 @@ let gest=null, penSeen=false, holdT=null;
 function pt(e){ return [e.clientX,e.clientY]; }
 function gestMetrics(){ const p=[...touches.values()]; const c=[p.reduce((a,q)=>a+q[0],0)/p.length, p.reduce((a,q)=>a+q[1],0)/p.length];
   if(p.length<2) return {c}; return {c, d:Math.max(1,dist(p[0][0],p[0][1],p[1][0],p[1][1])), a:Math.atan2(p[1][1]-p[0][1],p[1][0]-p[0][0])}; }
-function startGesture(){
+function startGesture(){ stopHiRes();
   const m=gestMetrics();
   if(gest && gest.kind==='tool'){ gest.prev=m; return; }
   const first=[...touches.values()][0];
@@ -1529,7 +1552,7 @@ function moveGesture(){
     gest.t=now;
     if(m.d!==undefined && p.d!==undefined){ const ns=clamp(v.s*m.d/p.d,0.2,8), k=ns/v.s; v.x=m.c[0]-(p.c[0]-v.x)*k; v.y=m.c[1]-(p.c[1]-v.y)*k; v.s=ns; }
     else { v.x+=m.c[0]-p.c[0]; v.y+=m.c[1]-p.c[1]; }
-    OVOK=true; clampView(); if(m.d===undefined) maybeGrow(); frame(); scheduleSave(); }
+    OVOK=true; clampView(); if(m.d===undefined){ maybeGrow(); PANF=true; } frame(); scheduleSave(); }
   gest.prev=m;
 }
 
@@ -1537,7 +1560,7 @@ let flingRaf=0;
 function stopFling(){ cancelAnimationFrame(flingRaf); flingRaf=0; }
 function startFling(vx,vy){ stopFling(); if(Math.hypot(vx,vy)<0.25) return; let last=performance.now();
   const step=now=>{ const dt=Math.min(40,now-last); last=now; const v=V(); const ox=v.x, oy=v.y;
-    v.x+=vx*dt; v.y+=vy*dt; clampView(); render(); drawLive();
+    v.x+=vx*dt; v.y+=vy*dt; clampView(); PANF=true; render(); drawLive();
     const decay=Math.exp(-dt/380); vx*=decay; vy*=decay;
     if(Math.abs(v.x-ox)<0.01 && Math.abs(vx)>0.01) vx=0; if(Math.abs(v.y-oy)<0.01 && Math.abs(vy)>0.01) vy=0;
     if(Math.hypot(vx,vy)>0.03) flingRaf=requestAnimationFrame(step); else { flingRaf=0; scheduleSave(); } };
@@ -1675,7 +1698,7 @@ lv.addEventListener('pointermove',e=>{
     return;
   }
   const evs = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
-  if(cur.kind==='pan'){ const v=V(); v.x+=x-cur.last[0]; v.y+=y-cur.last[1]; cur.last=[x,y]; OVOK=true; clampView(); maybeGrow(); frame(); return; }
+  if(cur.kind==='pan'){ const v=V(); v.x+=x-cur.last[0]; v.y+=y-cur.last[1]; cur.last=[x,y]; OVOK=true; clampView(); maybeGrow(); PANF=true; frame(); return; }
   if(cur.kind==='hdrag'){ moveHandle(x,y); return; }
   if(cur.kind==='ckn'){ const t=TOOLS.compass; t.r=Math.max(12,dist(x,y,t.x,t.y)); t.a=Math.atan2(y-t.y,x-t.x); drawLive(); return; }
   if(cur.kind==='mtool'){ cur.t.x+=x-cur.last[0]; cur.t.y+=y-cur.last[1]; cur.last=[x,y]; drawLive(); return; }
@@ -1756,7 +1779,7 @@ lv.addEventListener('wheel',e=>{ e.preventDefault(); splitPick(e.clientX); const
   if(e.ctrlKey){ const ns=clamp(v.s*Math.exp(-e.deltaY*0.01),0.2,8), k=ns/v.s; v.x=e.clientX-(e.clientX-v.x)*k; v.y=e.clientY-(e.clientY-v.y)*k; v.s=ns; }
   else { v.x-=e.deltaX; v.y-=e.deltaY; }
   const now=performance.now(); if(now-GROW.wt>450) GROW.lock=false; GROW.wt=now; clearTimeout(GROW.wT);
-  if(!e.ctrlKey){ OVOK=true; clampView(); maybeGrow(); GROW.wT=setTimeout(springBack,350); } else clampView();
+  if(!e.ctrlKey){ OVOK=true; clampView(); maybeGrow(); PANF=true; GROW.wT=setTimeout(springBack,350); } else clampView();
   frame(); scheduleSave(); },{passive:false});
 
 /* Radierer */
@@ -3376,7 +3399,7 @@ $('#sciTabs').onclick=e=>{ const b=e.target.closest('[data-st]'); if(!b) return;
 renderUnits(false);
 function applyBar(){ document.body.classList.toggle('bar-right',S.barPos==='right'); document.body.classList.toggle('bar-bottom',S.barPos==='bottom'); $$('#barChips [data-bp]').forEach(b=>b.classList.toggle('on',b.dataset.bp===(S.barPos||'left'))); }
 $('#barChips').onclick=e=>{ const b=e.target.closest('[data-bp]'); if(!b) return; S.barPos=b.dataset.bp; saveSettings(); applyBar(); clampView(); render(); drawLive(); };
-function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 39 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
+function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 40 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
 $$('[data-set]').forEach(b=>b.onclick=()=>{ S[b.dataset.set]=!S[b.dataset.set]; saveSettings(); renderSettings(); });
 $('#smRange').oninput=e=>{ S.smooth=+e.target.value; saveSettings(); renderSettings(); };
 $('#holdRange').oninput=e=>{ S.holdMs=+e.target.value; saveSettings(); renderSettings(); };
