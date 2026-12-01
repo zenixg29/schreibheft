@@ -1584,6 +1584,7 @@ lv.addEventListener('contextmenu',e=>e.preventDefault());
 function splitPick(x){ if(!S.split||cur||touches.size) return; const o=pageIdx===splitBase?splitBase+1:splitBase; if(!note.pages[o]) return; const [L,R]=regionOf(o); if(x>=L-8&&x<=R+8){ pageIdx=o; clearSel(); note.lastPage=o; pageLabel(); updateUndo(); render(); drawLive(); } }
 let READ=false;
 lv.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='touch'&&e.isPrimary){ if(touches.size) touches.clear(); endZoom(); } // hängengebliebene Finger/Zoom aufräumen
   closePops(); stopFling();
   const [x,y]=pt(e);
   splitPick(x);
@@ -3466,7 +3467,7 @@ $('#sciTabs').onclick=e=>{ const b=e.target.closest('[data-st]'); if(!b) return;
 renderUnits(false);
 function applyBar(){ document.body.classList.toggle('bar-right',S.barPos==='right'); document.body.classList.toggle('bar-bottom',S.barPos==='bottom'); $$('#barChips [data-bp]').forEach(b=>b.classList.toggle('on',b.dataset.bp===(S.barPos||'left'))); }
 $('#barChips').onclick=e=>{ const b=e.target.closest('[data-bp]'); if(!b) return; S.barPos=b.dataset.bp; saveSettings(); applyBar(); clampView(); render(); drawLive(); };
-function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 46 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
+function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version '+WEBVER+' · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
 $$('[data-set]').forEach(b=>b.onclick=()=>{ S[b.dataset.set]=!S[b.dataset.set]; saveSettings(); renderSettings(); });
 $('#smRange').oninput=e=>{ S.smooth=+e.target.value; saveSettings(); renderSettings(); };
 $('#holdRange').oninput=e=>{ S.holdMs=+e.target.value; saveSettings(); renderSettings(); };
@@ -3509,6 +3510,13 @@ async function init(){
 }
 window.addEventListener('resize',resize);
 document.addEventListener('visibilitychange',()=>{ if(document.hidden && note){ clearTimeout(saveT); note.updated=Date.now(); DB.put(note); } });
+/* Auto-Update: neue Web-Version beim Zurückkommen in die App laden */
+const WEBVER=47; let UPDT=0;
+async function checkUpdate(){ if(Date.now()-UPDT<30000) return; UPDT=Date.now();
+  try{ const t=await (await fetch('index.html?u='+Date.now(),{cache:'no-store'})).text(); const m=t.match(/const WEBVER=(\d+);/);
+    if(m&&+m[1]>WEBVER){ if(busyView()||cur){ UPDT=0; return; } if(note){ clearTimeout(saveT); note.updated=Date.now(); await DB.put(note); } location.reload(); } }catch(e){} }
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) setTimeout(checkUpdate,400); });
+setTimeout(checkUpdate,8000); setInterval(()=>{ if(!document.hidden&&!busyView()&&!cur) checkUpdate(); },10*60e3);
 window.__flushSave=()=>{ if(note){ clearTimeout(saveT); note.updated=Date.now(); DB.put(note); } };
 window.__back=()=>{
   if($('#modal').classList.contains('open')){ closeModal(); return true; }
