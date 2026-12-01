@@ -3002,19 +3002,19 @@ async function sdocxToPage(f,pre){
   let ids=sdocIds(await pid.get()); const pf=ents.filter(x=>/\.page$/i.test(x.name));
   ids=ids.filter((t,i)=>ids.indexOf(t)===i&&pf.some(x=>x.name.endsWith(t+'.page'))); if(!ids.length) ids=pf.map(x=>x.name.split('/').pop().replace(/\.page$/i,''));
   const media={}; ents.forEach(x=>{ const m=x.name.match(/(?:^|\/)media\/(\d+)@([^/]+)$/); if(m) media[+m[1]]=x; });
-  const pg=newPage('blank','sheets'); pg.sheets=[]; let row=0; const pdfs={};
+  const pg=newPage('blank','sheets'); pg.sheets=[]; let row=0; const pdfs={}, imgC={};
   for(let q=0;q<ids.length;q++){ toast(pre+'Seite '+(q+1)+' von '+ids.length+' …');
     const pe=E(ids[q]+'.page'); if(!pe) continue; const P=sdocParsePage(await pe.get()); if(!P) continue;
     const k=A4W/P.W, Hk=P.H*k, nS=Math.max(1,Math.ceil(Hk/A4H-0.03));
     for(let t=0;t<nS;t++) pg.sheets.push([0,row+t]);
-    const me=P.pdf&&media[P.pdf];
+    const me=media[P.pdf];
     if(me&&isPdfName(me.name)){ try{
       if(!pdfs[P.pdf]){ const lib=await getPdfLib(), data=await me.get(); const doc=await lib.getDocument({data:data.slice(0)}).promise;
         const pa={id:'a'+uid(), pdf:await fileToDataURL(new Blob([data],{type:'application/pdf'}))}; await DB.putAsset(pa); pdfs[P.pdf]={doc,id:pa.id}; }
-      const {doc,id}=pdfs[P.pdf]; if(P.pn<doc.numPages){ const p=await doc.getPage(P.pn+1), vp0=p.getViewport({scale:1}), sc=2000/vp0.width, vp=p.getViewport({scale:sc});
+      const {doc,id}=pdfs[P.pdf], ck=P.pdf+'/'+P.pn; if(imgC[ck]){ const z=imgC[ck]; pg.objects.push({...z,y:row*(A4H+GAP),pdf:{...z.pdf}}); } else if(P.pn<doc.numPages){ const p=await doc.getPage(P.pn+1), vp0=p.getViewport({scale:1}), sc=2000/vp0.width, vp=p.getViewport({scale:sc});
         const c=document.createElement('canvas'); c.width=Math.round(vp.width); c.height=Math.round(vp.height); const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height);
         await p.render({canvasContext:smoothCtx(g),viewport:vp}).promise; const a=await storeImage(c,c.width,c.height,false);
-        pg.objects.push({t:'i',lk:1,x:0,y:row*(A4H+GAP),w:A4W,h:Math.min(A4W*vp0.height/vp0.width,A4H*nS),a:a.id,pdf:{a:id,n:P.pn+1}}); }
+        const io={t:'i',lk:1,x:0,y:row*(A4H+GAP),w:A4W,h:Math.min(A4W*vp0.height/vp0.width,A4H*nS),a:a.id,pdf:{a:id,n:P.pn+1}}; imgC[ck]=io; pg.objects.push(io); }
     }catch(err){ console.error(err); } }
     for(const st of P.strokes){ const sub=Math.max(0,Math.min(nS-1,Math.floor(st.p[1]*k/A4H))), y0=(row+sub)*(A4H+GAP)-sub*A4H, p=[];
       for(let m=0;m<st.p.length;m+=3) p.push(+(st.p[m]*k).toFixed(2),+(st.p[m+1]*k+y0).toFixed(2),+st.p[m+2].toFixed(3));
@@ -3465,7 +3465,7 @@ $('#sciTabs').onclick=e=>{ const b=e.target.closest('[data-st]'); if(!b) return;
 renderUnits(false);
 function applyBar(){ document.body.classList.toggle('bar-right',S.barPos==='right'); document.body.classList.toggle('bar-bottom',S.barPos==='bottom'); $$('#barChips [data-bp]').forEach(b=>b.classList.toggle('on',b.dataset.bp===(S.barPos||'left'))); }
 $('#barChips').onclick=e=>{ const b=e.target.closest('[data-bp]'); if(!b) return; S.barPos=b.dataset.bp; saveSettings(); applyBar(); clampView(); render(); drawLive(); };
-function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 43 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
+function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 44 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
 $$('[data-set]').forEach(b=>b.onclick=()=>{ S[b.dataset.set]=!S[b.dataset.set]; saveSettings(); renderSettings(); });
 $('#smRange').oninput=e=>{ S.smooth=+e.target.value; saveSettings(); renderSettings(); };
 $('#holdRange').oninput=e=>{ S.holdMs=+e.target.value; saveSettings(); renderSettings(); };
