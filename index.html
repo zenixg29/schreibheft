@@ -1091,6 +1091,10 @@ function render(){
       if(i===pageIdx && note.pages[splitBase+1]){ ctx.setTransform(DPR,0,0,DPR,0,0); ctx.fillStyle=accC(); ctx.globalAlpha=.7; ctx.fillRect(L+(R-L)/2-24,H-8,48,4); ctx.globalAlpha=1; } }
     SNAP=null; schedHiRes(); return; }
   const v=V(), pan=PANF; PANF=false;
+  if(ZOOMF){ ZOOMF=false; const pg0=page(); // beim Zoomen das letzte Bild skalieren, scharf erst danach
+    if(!ZB && SNAP && SNAP.pg===pg0 && SNAP.W===W && SNAP.H===H && SNAP.dpr===DPR){ if(ZBK.width!==cv.width||ZBK.height!==cv.height){ ZBK.width=cv.width; ZBK.height=cv.height; } const zc=ZBK.getContext('2d'); zc.setTransform(1,0,0,1,0,0); zc.clearRect(0,0,ZBK.width,ZBK.height); zc.drawImage(cv,0,0); ZB={...SNAP}; }
+    if(ZB && ZB.pg===pg0){ const k=v.s/ZB.s; if(k>0.55&&k<1.8){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=sheetRects(pg0)?DESK[isDark()?1:0]:PAPER[isDark()?1:0]; ctx.fillRect(0,0,cv.width,cv.height);
+        ctx.setTransform(k,0,0,k,DPR*(v.x-k*ZB.x),DPR*(v.y-k*ZB.y)); ctx.imageSmoothingEnabled=true; ctx.drawImage(ZBK,0,0); SNAP=null; return; } ZB=null; } }
   if(pan){ v.x=Math.round(v.x*DPR)/DPR; v.y=Math.round(v.y*DPR)/DPR; }
   const sn=SNAP, CW=cv.width, CH=cv.height;
   if(pan&&sn&&sn.pg===page()&&sn.s===v.s&&sn.W===W&&sn.H===H&&sn.dpr===DPR&&sn.dark===isDark()){
@@ -1108,7 +1112,17 @@ function render(){
   ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,CW,CH);
   applyView(ctx); renderPage(ctx,page(),v,W,H,objs()); SNAP={pg:page(),x:v.x,y:v.y,s:v.s,W,H,dpr:DPR,dark:isDark()}; schedHiRes();
 }
-let PANF=false, SNAP=null; const BK=document.createElement('canvas'), bctx=BK.getContext('2d');
+let PANF=false, SNAP=null, ZOOMF=false, ZB=null; const ZBK=document.createElement('canvas');
+function endZoom(){ if(ZB){ ZB=null; SNAP=null; render(); drawLive(); } }
+/* nur geänderten Bereich neu zeichnen (z. B. Radieren) */
+let DIRTY=null, dq=0;
+function dirtyRedraw(b){ if(!b) return redraw(); DIRTY=DIRTY?[Math.min(DIRTY[0],b[0]),Math.min(DIRTY[1],b[1]),Math.max(DIRTY[2],b[2]),Math.max(DIRTY[3],b[3])]:b.slice(); if(dq) return;
+  dq=requestAnimationFrame(()=>{ dq=0; const r=DIRTY; DIRTY=null; renderDirty(r); }); }
+function renderDirty(r){ const v=V(), sn=SNAP; if(rq||!note||!sn||S.split||sn.pg!==page()||sn.x!==v.x||sn.y!==v.y||sn.s!==v.s||sn.W!==W||sn.H!==H||sn.dpr!==DPR||sn.dark!==isDark()) return render();
+  const CW=cv.width, CH=cv.height, X0=Math.max(0,Math.floor(DPR*(r[0]*v.s+v.x))-2), Y0=Math.max(0,Math.floor(DPR*(r[1]*v.s+v.y))-2), X1=Math.min(CW,Math.ceil(DPR*(r[2]*v.s+v.x))+2), Y1=Math.min(CH,Math.ceil(DPR*(r[3]*v.s+v.y))+2);
+  if(X1<=X0||Y1<=Y0) return; const k=DPR*v.s;
+  ctx.save(); ctx.setTransform(1,0,0,1,0,0); ctx.beginPath(); ctx.rect(X0,Y0,X1-X0,Y1-Y0); ctx.clip(); ctx.clearRect(X0,Y0,X1-X0,Y1-Y0); applyView(ctx);
+  renderPage(ctx,page(),v,W,H,objs(),[(X0-DPR*v.x)/k-2,(Y0-DPR*v.y)/k-2,(X1-DPR*v.x)/k+2,(Y1-DPR*v.y)/k+2]); ctx.restore(); } const BK=document.createElement('canvas'), bctx=BK.getContext('2d');
 function contentRect(){ const r=sheetRects(); if(!r) return null; return [Math.min(...r.map(q=>q[0])),Math.min(...r.map(q=>q[1])),Math.max(...r.map(q=>q[2])),Math.max(...r.map(q=>q[3]))]; }
 let splitBase=0;
 function fullRegion(){ const bp=S.barPos||'left'; return [bp==='left'?72:20, W-(bp==='right'?72:24)]; }
@@ -1550,7 +1564,7 @@ function moveGesture(){
     if(m.d===undefined && p.d===undefined && gest.t){ const dt=Math.max(1,now-gest.t), vx=(m.c[0]-p.c[0])/dt, vy=(m.c[1]-p.c[1])/dt; gest.vx=(gest.vx||0)*0.3+vx*0.7; gest.vy=(gest.vy||0)*0.3+vy*0.7; }
     else { gest.vx=gest.vy=0; }
     gest.t=now;
-    if(m.d!==undefined && p.d!==undefined){ const ns=clamp(v.s*m.d/p.d,0.2,8), k=ns/v.s; v.x=m.c[0]-(p.c[0]-v.x)*k; v.y=m.c[1]-(p.c[1]-v.y)*k; v.s=ns; }
+    if(m.d!==undefined && p.d!==undefined){ const ns=clamp(v.s*m.d/p.d,0.2,8), k=ns/v.s; v.x=m.c[0]-(p.c[0]-v.x)*k; v.y=m.c[1]-(p.c[1]-v.y)*k; v.s=ns; ZOOMF=true; stopHiRes(); }
     else { v.x+=m.c[0]-p.c[0]; v.y+=m.c[1]-p.c[1]; }
     OVOK=true; clampView(); if(m.d===undefined){ maybeGrow(); PANF=true; } frame(); scheduleSave(); }
   gest.prev=m;
@@ -1747,7 +1761,7 @@ lv.addEventListener('pointermove',e=>{
 });
 function endPointer(e,cancel){
   if(e.pointerType==='touch' && touches.has(e.pointerId)){
-    touches.delete(e.pointerId); if(lpO){ clearTimeout(lpT); lpO=null; }
+    touches.delete(e.pointerId); if(touches.size<2) endZoom(); if(lpO){ clearTimeout(lpT); lpO=null; }
     if(!(cur && cur.ptype==='touch' && cur.id===e.pointerId)){ if(touches.size){ startGesture(); if(gest) gest.vx=gest.vy=0; } else { if(page()._over) springBack(); else { OVOK=false; if(gest && gest.kind==='view' && gest.t && performance.now()-gest.t<80) startFling(gest.vx||0,gest.vy||0); } gest=null; } return; }
   }
   if(!cur || cur.id!==e.pointerId) return;
@@ -1786,7 +1800,7 @@ lv.addEventListener('wheel',e=>{ e.preventDefault(); splitPick(e.clientX); const
 const ERKEY=()=> S.eraserMode==='point'?'peraser':'eraser';
 function eraserR(){ return S.sizes[ERKEY()]/2; }
 function eraseAt(x,y,st){
-  st=st||cur; const [wx,wy]=toWorld(x,y), r=eraserR()/V().s; const list=objs(); let hit=false; const point=S.eraserMode==='point';
+  st=st||cur; const [wx,wy]=toWorld(x,y), r=eraserR()/V().s; const list=objs(); let hit=false, db=null; const point=S.eraserMode==='point';
   const before=()=>{ if(!st.did){ pushUndo(); st.did=true; } };
   for(let i=list.length-1;i>=0;i--){ const o=list[i], b=bbox(o);
     if(wx<b[0]-r||wx>b[2]+r||wy<b[1]-r||wy>b[3]+r) continue;
@@ -1796,10 +1810,10 @@ function eraseAt(x,y,st){
       let bx=p[k+3],by=p[k+4]; if(k+3>=p.length||Number.isNaN(bx)||bx===null){bx=ax;by=ay;}
       if(segDist(wx,wy,ax,ay,bx,by)<rr){h=true;break;} }
     if(!h) continue;
-    before(); hit=true;
+    before(); hit=true; { const pd=o.w+2/V().s; db=db?[Math.min(db[0],b[0]-pd),Math.min(db[1],b[1]-pd),Math.max(db[2],b[2]+pd),Math.max(db[3],b[3]+pd)]:[b[0]-pd,b[1]-pd,b[2]+pd,b[3]+pd]; }
     if(point) list.splice(i,1,...pointErase(o,wx,wy,r+o.w*0.35)); else list.splice(i,1);
   }
-  if(hit) redraw();
+  if(hit) dirtyRedraw(db);
   return hit;
 }
 // Punktradierer: nur den Teil unter dem Radierer entfernen, Rest in Stücke teilen
@@ -3399,7 +3413,7 @@ $('#sciTabs').onclick=e=>{ const b=e.target.closest('[data-st]'); if(!b) return;
 renderUnits(false);
 function applyBar(){ document.body.classList.toggle('bar-right',S.barPos==='right'); document.body.classList.toggle('bar-bottom',S.barPos==='bottom'); $$('#barChips [data-bp]').forEach(b=>b.classList.toggle('on',b.dataset.bp===(S.barPos||'left'))); }
 $('#barChips').onclick=e=>{ const b=e.target.closest('[data-bp]'); if(!b) return; S.barPos=b.dataset.bp; saveSettings(); applyBar(); clampView(); render(); drawLive(); };
-function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 40 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
+function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 41 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
 $$('[data-set]').forEach(b=>b.onclick=()=>{ S[b.dataset.set]=!S[b.dataset.set]; saveSettings(); renderSettings(); });
 $('#smRange').oninput=e=>{ S.smooth=+e.target.value; saveSettings(); renderSettings(); };
 $('#holdRange').oninput=e=>{ S.holdMs=+e.target.value; saveSettings(); renderSettings(); };
