@@ -384,7 +384,7 @@ body.bar-bottom #quickSizes .ib.slot.on svg.pensvg{transform:translateY(-4px)}
   <div class="grow"></div>
   <button class="ib" id="insertBtn" title="Einfügen: Bild, PDF, Foto, Tabelle"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M20.5 16l-5-5-8.5 8.5"/></svg></button>
   <input type="file" id="shImport" style="display:none">
-  <input type="file" id="insertFile" accept="image/*,application/pdf,.pdf" style="display:none">
+  <input type="file" id="insertFile" accept="image/*,application/pdf,.pdf,.sdocx,.sdoc" style="display:none">
   <button class="ib popbtn" id="toolsBtn" title="Mathe-Werkzeuge"><svg viewBox="0 0 24 24"><path d="M3 20.5h17.5L3 3z"/><path d="M7 16.5h5.5L7 11z"/></svg><span class="tri"></span></button>
   <button class="ib" data-open="paper" title="Papier &amp; Seite"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 8.5h16M4 14h16M9.5 3v18M15 3v18"/></svg></button>
   <div class="sep"></div>
@@ -624,7 +624,7 @@ body.bar-bottom #quickSizes .ib.slot.on svg.pensvg{transform:translateY(-4px)}
   <button class="mi" id="newPdf"><i data-ic="file"></i>PDF oder Bild importieren</button>
   <button class="mi" id="newMulti"><i data-ic="folder"></i>Mehrere PDFs als Ordner importieren</button>
 </div>
-<input type="file" id="multiFile" accept="application/pdf,.pdf,image/*,.zip,application/zip" multiple style="display:none">
+<input type="file" id="multiFile" accept="application/pdf,.pdf,image/*,.zip,application/zip,.sdocx,.sdoc" multiple style="display:none">
 
 <div id="modal"><div class="box" id="modalBox"></div></div>
 <div id="toast"></div>
@@ -2786,7 +2786,8 @@ function enhanceScan(od,ow,oh,mode){ const N=ow*oh;
     const src=new Uint8ClampedArray(od); for(let y=1;y<oh-1;y++) for(let x=1;x<ow-1;x++){ const o=(y*ow+x)*4; for(let c=0;c<3;c++){ const v=src[o+c]; if(v>=250) continue; const b=(src[o+c-4]+src[o+c+4]+src[o+c-ow*4]+src[o+c+ow*4])/4; od[o+c]=v+0.7*(v-b); } } }
 }
 let importNew=false;
-$('#insertFile').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f){ importNew=false; return; }
+function sdocHint(){ modal(`<h3 style="margin:0 0 8px">Samsung-Notes-Datei</h3><p style="margin:0 0 8px">Das Samsung-Format (.sdocx) ist nicht öffentlich, darum kann die App es noch nicht lesen.</p><p style="margin:0;color:var(--muted)">So geht es: In Samsung Notes die Notiz öffnen → ⋮ → <b>Als Datei speichern</b> → <b>PDF</b>. Diese PDF dann hier einfügen – mit „Handschrift ablösen“ wird deine Schrift wieder radierbar.</p><div class="btns"><button class="btn pri" id="sdOk">OK</button></div>`); $('#sdOk').onclick=closeModal; }
+$('#insertFile').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f){ importNew=false; return; } if(/\.sdocx?$/i.test(f.name)){ importNew=false; return sdocHint(); }
   if(importNew){ importNew=false; const isPdf=f.type==='application/pdf'||/\.pdf$/i.test(f.name); const n=createNote(f.name.replace(/\.[^.]+$/,'')||'Import',{layout:isPdf?'sheets':'roll',bg:isPdf?'blank':'block',folder:libView==='home'?curFolder:null}); openNote(n); showLib(false); }
   try{ if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)) await importPdf(f); else await insertImage(f); }
   catch(err){ console.error(err); toast('Datei konnte nicht geladen werden'); } };
@@ -2881,7 +2882,8 @@ function inkify(img,layer){
     const col=[cr/br,cg/bgc,cb/bb].map(v=>clamp(Math.round(v*255),0,255)); const lum=0.3*col[0]+0.59*col[1]+0.11*col[2], sat=Math.max(...col)-Math.min(...col);
     const c2=sat<40?(lum<135?[22,22,26]:col):col.map(v=>Math.round(v*0.9));
     const hex='#'+c2.map(v=>clamp(v,0,255).toString(16).padStart(2,'0')).join('');
-    const segs=P.map(p=>rdp(p.map(i=>[i%W+0.5,((i/W)|0)+0.5]),0.6));
+    const sm=pts=>{ if(pts.length<4) return pts; let q=pts; const n=Math.min(6,Math.max(2,Math.round(med*1.2))); for(let it=0;it<n;it++){ const r=[q[0]]; for(let i=1;i<q.length-1;i++) r.push([(q[i-1][0]+2*q[i][0]+q[i+1][0])/4,(q[i-1][1]+2*q[i][1]+q[i+1][1])/4]); r.push(q[q.length-1]); q=r; } return q; };
+    const segs=P.map(p=>rdp(sm(p.map(i=>[i%W+0.5,((i/W)|0)+0.5])),0.35));
     strokes.push({c:hex,w:Math.max(1.3,med*2-0.4),segs}); });
   if(layer) return {strokes,bg:null,frac,W,H};
   // Hintergrund ohne Tinte: Lücken waagrecht/senkrecht nachziehen (Kästchenlinien bleiben)
@@ -2995,7 +2997,7 @@ async function importOne(f,folderId,pre){ const title=f.name.replace(/^.*\//,'')
   const buf=await f.arrayBuffer(); const doc=await lib.getDocument({data:buf.slice(0)}).promise;
   const pdfA={id:'a'+uid(), pdf:await fileToDataURL(f)}; await DB.putAsset(pdfA);
   const pg=await pdfToPage(doc,pdfA.id,pre); if(S.pdfInk!==false) await inkifyPage(pg,pre); fitView(pg); const n=createNote(title,{folder:folderId}); n.pages=[pg]; await DB.put(n); }
-async function importMany(files){
+async function importMany(files){ if(files.some(f=>/\.sdocx?$/i.test(f.name))&&!files.some(f=>!/\.sdocx?$/i.test(f.name))) return sdocHint();
   const base=(libView==='home'?curFolder:null)||null; let ok=0, skip=0, total=0, first=null;
   const zips=files.filter(f=>/\.zip$/i.test(f.name)||/zip/.test(f.type)), plain=files.filter(f=>!zips.includes(f)&&(isPdfName(f.name)||/pdf$/i.test(f.type)||/^image\//.test(f.type)||isImgName(f.name)));
   skip=files.length-zips.length-plain.length;
@@ -3413,7 +3415,7 @@ $('#sciTabs').onclick=e=>{ const b=e.target.closest('[data-st]'); if(!b) return;
 renderUnits(false);
 function applyBar(){ document.body.classList.toggle('bar-right',S.barPos==='right'); document.body.classList.toggle('bar-bottom',S.barPos==='bottom'); $$('#barChips [data-bp]').forEach(b=>b.classList.toggle('on',b.dataset.bp===(S.barPos||'left'))); }
 $('#barChips').onclick=e=>{ const b=e.target.closest('[data-bp]'); if(!b) return; S.barPos=b.dataset.bp; saveSettings(); applyBar(); clampView(); render(); drawLive(); };
-function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 41 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
+function renderSettings(){ applyBar(); { let av='–'; try{ if(window.AndroidApp) av=AndroidApp.version?AndroidApp.version():'alt'; if(!window.AndroidApp) av='keine (Browser)'; else if(parseFloat(av)<2.9||av==='alt') av+=' – neue APK verfügbar'; }catch(e){ av='älter als 2.2 – bitte neu installieren'; } $('#aboutVer').textContent='Web-Version 42 · Android-App: '+av; } $$('[data-set]').forEach(b=>b.classList.toggle('on',!!S[b.dataset.set])); $('#smRange').value=S.smooth; $('#smLbl').textContent=S.smooth==0?'aus':S.smooth<=3?'leicht ('+S.smooth+')':S.smooth<=6?'mittel ('+S.smooth+')':'stark ('+S.smooth+')'; $('#holdRange').value=S.holdMs; $('#holdLbl').textContent=fmt(S.holdMs/1000,2).replace(/0$/,'')+' s'; }
 $$('[data-set]').forEach(b=>b.onclick=()=>{ S[b.dataset.set]=!S[b.dataset.set]; saveSettings(); renderSettings(); });
 $('#smRange').oninput=e=>{ S.smooth=+e.target.value; saveSettings(); renderSettings(); };
 $('#holdRange').oninput=e=>{ S.holdMs=+e.target.value; saveSettings(); renderSettings(); };
