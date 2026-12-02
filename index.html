@@ -503,11 +503,14 @@ body.bar-bottom #quickSizes .ib.slot.on svg.pensvg{transform:translateY(-4px)}
   <div class="ph"><h3 id="plotTitle">Funktionsplotter</h3><button class="x" data-close>×</button></div>
   <div id="fnRows"></div>
   <label class="f">x-Bereich</label>
-  <div class="rng"><input type="text" id="px0" value="-5"><span>bis</span><input type="text" id="px1" value="5"></div>
+  <div class="rng"><input type="text" id="px0" value="-5" inputmode="none"><span>bis</span><input type="text" id="px1" value="5" inputmode="none"></div>
   <label class="f">y-Bereich <button class="chip on" id="pyAuto" style="margin-left:6px">automatisch</button></label>
-  <div class="rng" id="pyRow"><input type="text" id="py0" value="-5"><span>bis</span><input type="text" id="py1" value="5"></div>
+  <div class="rng" id="pyRow"><input type="text" id="py0" value="-5" inputmode="none"><span>bis</span><input type="text" id="py1" value="5" inputmode="none"></div>
+  <label class="f">Achsen-Einteilung <span style="color:var(--muted);font-weight:400">(leer = automatisch, z. B. 1 · 0,5 · π/2)</span></label>
+  <div class="rng"><span>x alle</span><input type="text" id="psx" placeholder="auto" inputmode="none" autocomplete="off"><span>y alle</span><input type="text" id="psy" placeholder="auto" inputmode="none" autocomplete="off"></div>
+  <div class="chips" style="margin-top:8px"><button class="chip" id="pGrid">Kästchen anzeigen</button></div>
   <canvas id="plotPrev"></canvas>
-  <div style="font-size:12px;color:var(--muted);margin-top:6px">Erlaubt: + − · / ^ ( ) √ |x| π e sin cos tan ln log exp abs … z. B. <i>x^2 − 2</i>, <i>2sin(x)</i>, <i>1/x</i></div>
+  <div class="keys" id="pkeys"></div>
   <div class="btns"><button class="btn pri" id="plotInsert">Auf die Seite</button></div>
 </div>
 
@@ -892,16 +895,19 @@ function drawText(c,o){ if(INL&&INL.o===o) return;
 function niceStep(r){ const raw=r/8, m=10**Math.floor(Math.log10(raw)), f=raw/m; return (f<1.5?1:f<3.5?2:f<7.5?5:10)*m; }
 function fmtTick(v,step){ const d=Math.max(0,-Math.floor(Math.log10(step)+1e-9)); return v.toFixed(d).replace('.',',').replace('-','−'); }
 const PLOTCOL=['blue','red','green','purple'];
+function fmtStep(v,step){ let d=0; while(d<6&&Math.abs(step*10**d-Math.round(step*10**d))>1e-7*10**d) d++; return (+v.toFixed(d)).toFixed(d).replace('.',',').replace('-','−'); }
+function fmtPi(v){ const q=v/Math.PI; for(let d=1;d<=12;d++){ const n=Math.round(q*d); if(Math.abs(q*d-n)<1e-6){ if(!n) return '0'; const s=n<0?'−':'', a=Math.abs(n), num=(a===1?'':a)+'π'; return s+(d===1?num:num+'/'+d); } } return fmtStep(v,0.01); }
 function drawPlot(c,o){
   const {x,y,w,h,x0,x1,y0,y1}=o;
   const X=v=>x+(v-x0)/(x1-x0)*w, Y=v=>y+h-(v-y0)/(y1-y0)*h;
   const ink=colorOf('ink');
   c.save(); c.beginPath(); c.rect(x-30,y-20,w+50,h+44); c.clip();
-  const sx=niceStep(x1-x0), sy=niceStep(y1-y0);
-  c.strokeStyle=ink; c.globalAlpha=.13; c.lineWidth=1; c.beginPath();
-  for(let v=Math.ceil(x0/sx)*sx; v<=x1+1e-9; v+=sx){ c.moveTo(X(v),y); c.lineTo(X(v),y+h); }
-  for(let v=Math.ceil(y0/sy)*sy; v<=y1+1e-9; v+=sy){ c.moveTo(x,Y(v)); c.lineTo(x+w,Y(v)); }
-  c.stroke(); c.globalAlpha=1;
+  let sx=o.sx>0?o.sx:niceStep(x1-x0), sy=o.sy>0?o.sy:niceStep(y1-y0); if((x1-x0)/sx>120) sx=niceStep(x1-x0); if((y1-y0)/sy>120) sy=niceStep(y1-y0);
+  const tx=[], ty=[]; for(let i=Math.ceil(x0/sx-1e-9); i*sx<=x1+1e-9; i++) tx.push(i*sx); for(let i=Math.ceil(y0/sy-1e-9); i*sy<=y1+1e-9; i++) ty.push(i*sy);
+  const lx=v=>o.pix?fmtPi(v):fmtStep(v,sx), ly=v=>o.piy?fmtPi(v):fmtStep(v,sy);
+  if(o.grid){ c.strokeStyle=ink; c.globalAlpha=.13; c.lineWidth=1; c.beginPath();
+    for(const v of tx){ c.moveTo(X(v),y); c.lineTo(X(v),y+h); } for(const v of ty){ c.moveTo(x,Y(v)); c.lineTo(x+w,Y(v)); }
+    c.stroke(); c.globalAlpha=1; }
   // Achsen
   const ax = (y0<=0&&y1>=0)?Y(0):(y1<0?y:y+h), ay=(x0<=0&&x1>=0)?X(0):(x1<0?x+w:x);
   c.lineWidth=1.6; c.fillStyle=ink; c.beginPath(); c.moveTo(x,ax); c.lineTo(x+w+12,ax); c.moveTo(ay,y+h); c.lineTo(ay,y-12); c.stroke();
@@ -910,14 +916,14 @@ function drawPlot(c,o){
   c.font=`italic 13px ${FONT}`; c.textAlign='left'; c.textBaseline='bottom'; c.fillText('x',x+w+4,ax-6); c.textBaseline='top'; c.fillText('y',ay+7,y-16);
   c.font=`11px ${FONT}`; c.lineWidth=1.2; c.beginPath();
   c.textAlign='center'; c.textBaseline='top';
-  for(let v=Math.ceil(x0/sx)*sx; v<=x1+1e-9; v+=sx){ if(Math.abs(v)<sx/1e6) continue; c.moveTo(X(v),ax-3); c.lineTo(X(v),ax+3); c.fillText(fmtTick(v,sx),X(v),ax+5); }
+  for(const v of tx){ if(Math.abs(v)<sx/1e6) continue; c.moveTo(X(v),ax-3); c.lineTo(X(v),ax+3); c.fillText(lx(v),X(v),ax+5); }
   c.textAlign='right'; c.textBaseline='middle';
-  for(let v=Math.ceil(y0/sy)*sy; v<=y1+1e-9; v+=sy){ if(Math.abs(v)<sy/1e6) continue; c.moveTo(ay-3,Y(v)); c.lineTo(ay+3,Y(v)); c.fillText(fmtTick(v,sy),ay-6,Y(v)); }
+  for(const v of ty){ if(Math.abs(v)<sy/1e6) continue; c.moveTo(ay-3,Y(v)); c.lineTo(ay+3,Y(v)); c.fillText(ly(v),ay-6,Y(v)); }
   c.stroke();
   // Kurven
   c.beginPath(); c.rect(x,y-2,w,h+4); c.clip();
-  const fns=o.f.split(';').map(s=>s.trim()).filter(Boolean);
-  fns.forEach((src,k)=>{
+  const fns=o.f.split(';').map(s=>s.trim());
+  fns.forEach((src,k)=>{ if(!src) return;
     let fn; try{ fn=compileCached(src); }catch(e){ return; }
     c.strokeStyle=colorOf(PLOTCOL[k%PLOTCOL.length]); c.lineWidth=2.4; c.lineJoin='round'; c.lineCap='round';
     c.beginPath(); const N=Math.max(300,Math.round(w*2)); let down=false, prev=null; const ry=y1-y0;
@@ -934,9 +940,9 @@ function drawPlot(c,o){
   c.restore();
   // Beschriftung
   c.font=`13px ${FONT}`; c.textAlign='left'; c.textBaseline='top';
-  fns.forEach((src,k)=>{ const t=(fns.length>1?['f','g','h','k'][k]:'f')+'(x) = '+src.replace(/\*/g,'·'); const tw=c.measureText(t).width;
-    c.fillStyle=PAPER[isDark()?1:0]; c.globalAlpha=.85; c.fillRect(x+2,y+2+k*17,tw+8,17); c.globalAlpha=1;
-    c.fillStyle=colorOf(PLOTCOL[k%PLOTCOL.length]); c.fillText(t, x+6, y+4+k*17); });
+  let row=0; fns.forEach((src,k)=>{ if(!src) return; const t=['f','g','h','k'][k%4]+'(x) = '+src.replace(/\*/g,'·'); const tw=c.measureText(t).width;
+    c.fillStyle=PAPER[isDark()?1:0]; c.globalAlpha=.85; c.fillRect(x+2,y+2+row*17,tw+8,17); c.globalAlpha=1;
+    c.fillStyle=colorOf(PLOTCOL[k%PLOTCOL.length]); c.fillText(t, x+6, y+4+row*17); row++; });
 }
 const IMGS=new Map();
 function getImg(id){ let e=IMGS.get(id); if(e) return e; e={img:new Image(),ok:false}; IMGS.set(id,e);
@@ -2407,11 +2413,23 @@ $('#fList').onclick=e=>{ const b=e.target.closest('[data-f]'); if(!b) return; in
 /* ---------------- Plotter ---------------- */
 let plotEdit=null, plotAuto=true;
 function fnInputs(){ return $$('#fnRows input').map(i=>i.value.trim()); }
+let pFocus=null, plotGrid=false;
+const PKEYS=[['x','op'],['(','op'],[')','op'],['^','op'],['√','op'],['⌫','op'],['7'],['8'],['9'],['÷','op'],['sin','','sin('],['cos','','cos('],['4'],['5'],['6'],['×','op'],['tan','','tan('],['ln','','ln('],['1'],['2'],['3'],['−','op'],['log','','log('],['e'],['0'],[','],['π'],['+','op'],['|x|','','abs('],['C','eq']];
+$('#pkeys').innerHTML=PKEYS.map(([l,c,ins])=>`<button class="${c||''}" data-pk="${esc(ins??l)}">${l}</button>`).join('');
+$('#p-plot').addEventListener('focusin',e=>{ if(e.target.tagName==='INPUT') pFocus=e.target; });
+$('#pkeys').addEventListener('pointerdown',e=>e.preventDefault());
+$('#pkeys').onclick=e=>{ const b=e.target.closest('[data-pk]'); if(!b) return; const v=b.dataset.pk; let el=pFocus&&document.body.contains(pFocus)?pFocus:$('#fnRows input'); if(!el) return;
+  if(v==='C'){ el.value=''; el.focus(); el.dispatchEvent(new Event('input')); return; }
+  if(v==='⌫'){ const s0=el.selectionStart??el.value.length, s1=el.selectionEnd??s0; if(s1>s0){ el.value=el.value.slice(0,s0)+el.value.slice(s1); el.selectionStart=el.selectionEnd=s0; } else if(s0>0){ el.value=el.value.slice(0,s0-1)+el.value.slice(s0); el.selectionStart=el.selectionEnd=s0-1; } el.focus(); el.dispatchEvent(new Event('input')); return; }
+  insertAtCaret(el,v); };
+$('#pGrid').onclick=()=>{ plotGrid=!plotGrid; $('#pGrid').classList.toggle('on',plotGrid); previewPlot(); };
+['#psx','#psy'].forEach(s=>$(s).addEventListener('input',previewPlot));
 function openPlot(o){
   plotEdit=o; const fs=o?o.f.split(';').map(s=>s.trim()):['x^2 - 2','',''];
   while(fs.length<3) fs.push('');
-  $('#fnRows').innerHTML=fs.slice(0,3).map((f,i)=>`<div class="fnrow"><span class="cdot" style="background:${colorOf(PLOTCOL[i])}"></span><b style="font-style:italic;width:38px">${['f','g','h'][i]}(x) =</b><input type="text" value="${esc(f)}" placeholder="${i?'(optional)':'z. B. x^2 − 2'}" autocomplete="off" spellcheck="false"></div>`).join('');
-  $$('#fnRows input').forEach(i=>i.addEventListener('input',previewPlot));
+  $('#fnRows').innerHTML=fs.slice(0,3).map((f,i)=>`<div class="fnrow"><span class="cdot" style="background:${colorOf(PLOTCOL[i])}"></span><b style="font-style:italic;width:38px">${['f','g','h'][i]}(x) =</b><input type="text" value="${esc(f)}" placeholder="${i?'(optional)':'z. B. x^2 − 2'}" autocomplete="off" spellcheck="false" inputmode="none"></div>`).join('');
+  $$('#fnRows input').forEach(i=>i.addEventListener('input',previewPlot)); pFocus=$('#fnRows input');
+  plotGrid=!!(o&&o.grid); $('#pGrid').classList.toggle('on',plotGrid); $('#psx').value=(o&&o.sxt)||''; $('#psy').value=(o&&o.syt)||'';
   if(o){ $('#px0').value=fmtTick(o.x0,1e-6).replace(/,?0+$/,''); $('#px1').value=fmtTick(o.x1,1e-6).replace(/,?0+$/,''); plotAuto=!!o.auto; if(!o.auto){ $('#py0').value=String(o.y0).replace('.',','); $('#py1').value=String(o.y1).replace('.',','); } }
   $('#pyAuto').classList.toggle('on',plotAuto); $('#pyRow').style.opacity=plotAuto?.45:1;
   $('#plotTitle').textContent=o?'Graph bearbeiten':'Funktionsplotter'; $('#plotInsert').textContent=o?'Übernehmen':'Auf die Seite';
@@ -2421,7 +2439,7 @@ function openPlot(o){
 $('#pyAuto').onclick=()=>{ plotAuto=!plotAuto; $('#pyAuto').classList.toggle('on',plotAuto); $('#pyRow').style.opacity=plotAuto?.45:1; previewPlot(); };
 function evalNum(s){ return compile(String(s))(0); }
 function buildPlot(){
-  const fs=fnInputs().filter(Boolean); if(!fs.length) throw Error('Bitte eine Funktion eingeben');
+  const raw=fnInputs(); while(raw.length&&!raw[raw.length-1]) raw.pop(); const fs=raw.filter(Boolean); if(!fs.length) throw Error('Bitte eine Funktion eingeben');
   const fns=fs.map(f=>compile(f));
   let x0=evalNum($('#px0').value), x1=evalNum($('#px1').value); if(!(x1>x0)) throw Error('x-Bereich: „bis“ muss größer sein');
   let y0,y1;
@@ -2430,9 +2448,12 @@ function buildPlot(){
     ys.sort((a,b)=>a-b); y0=ys[Math.floor(ys.length*0.03)]; y1=ys[Math.ceil(ys.length*0.97)-1];
     if(y1-y0<1e-9){ y0-=1; y1+=1; } const pad=(y1-y0)*0.12; y0-=pad; y1+=pad;
     if(y0>0 && y0<(y1-y0)*0.4) y0=-(y1-y0)*0.06; if(y1<0 && -y1<(y1-y0)*0.4) y1=(y1-y0)*0.06;
+    { const cap=Math.max(1.6*(x1-x0),2); if(y1-y0>cap){ y0=Math.max(y0,-cap/2); y1=Math.min(y1,y0+cap); if(y1<=y0) y1=y0+cap; } } // eine steile Funktion soll die anderen nicht plattdrücken
     const st=niceStep(y1-y0)/2; y0=Math.floor(y0/st)*st; y1=Math.ceil(y1/st)*st; }
   else { y0=evalNum($('#py0').value); y1=evalNum($('#py1').value); if(!(y1>y0)) throw Error('y-Bereich: „bis“ muss größer sein'); }
-  return {t:'p',x:0,y:0,w:440,h:320,f:fs.join('; '),x0,x1,y0,y1,auto:plotAuto,c:'ink'};
+  const stp=(id,span)=>{ const t=$(id).value.trim(); if(!t) return [0,'',false]; const v=evalNum(t); if(!(v>0)) throw Error('Einteilung muss größer als 0 sein'); if(span/v>120) throw Error('Einteilung ist zu fein'); return [v,t,/π|pi/i.test(t)]; };
+  const [sx,sxt,pix]=stp('#psx',x1-x0), [sy,syt,piy]=stp('#psy',y1-y0);
+  return {t:'p',x:0,y:0,w:440,h:320,f:raw.join('; '),x0,x1,y0,y1,auto:plotAuto,c:'ink',grid:plotGrid,sx,sxt,pix,sy,syt,piy};
 }
 function previewPlot(){
   const c=$('#plotPrev'); const r=c.getBoundingClientRect(); if(!r.width) return; const d=window.devicePixelRatio||1;
@@ -3511,7 +3532,7 @@ async function init(){
 window.addEventListener('resize',resize);
 document.addEventListener('visibilitychange',()=>{ if(document.hidden && note){ clearTimeout(saveT); note.updated=Date.now(); DB.put(note); } });
 /* Auto-Update: neue Web-Version beim Zurückkommen in die App laden */
-const WEBVER=47; let UPDT=0;
+const WEBVER=48; let UPDT=0;
 async function checkUpdate(){ if(Date.now()-UPDT<30000) return; UPDT=Date.now();
   try{ const t=await (await fetch('index.html?u='+Date.now(),{cache:'no-store'})).text(); const m=t.match(/const WEBVER=(\d+);/);
     if(m&&+m[1]>WEBVER){ if(busyView()||cur){ UPDT=0; return; } if(note){ clearTimeout(saveT); note.updated=Date.now(); await DB.put(note); } location.reload(); } }catch(e){} }
